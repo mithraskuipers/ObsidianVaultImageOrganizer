@@ -97,6 +97,10 @@
     });
   });
 
+  $('auditSelect').addEventListener('click', function () { $('btnSelectVault').click(); });
+  // step 1 starts by itself as soon as a vault is connected
+  VO.on('connected', function () { $('btnRunAudit').click(); });
+
   function statusBadge(status) {
     var map = { clean: 'Clean', needs: 'Needs', broken: 'Broken', online: 'Online' };
     return '<span class="badge badge-' + status + '">' + map[status] + '</span>';

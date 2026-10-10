@@ -25,7 +25,7 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <div>
         <h1>Obsidian Vault Image Organizer</h1>
-        <p class="brand-sub">Give every note its own attachments folder, then clear out the old copies</p>
+        <p class="brand-sub">Step by step: give every note its own attachments folder, then clear out the old copies</p>
       </div>
     </div>
     <div class="vault-control">
@@ -39,17 +39,16 @@
   </header>
 
   <nav class="steps" id="steps">
-    <button class="step active" data-step="organize"><span>Organize</span></button>
-    <span class="steps-sep">Extra tools</span>
-    <button class="step" data-step="audit"><span>Audit</span></button>
-    <button class="step" data-step="repair"><span>Repair</span></button>
-    <button class="step" data-step="cleanup"><span>Cleanup</span></button>
+    <button class="step active" data-step="audit"><span class="step-num">1</span><span>Audit</span></button>
+    <button class="step" data-step="repair"><span class="step-num">2</span><span>Repair</span></button>
+    <button class="step" data-step="organize"><span class="step-num">3</span><span>Organize</span></button>
+    <button class="step" data-step="cleanup"><span class="step-num">4</span><span>Cleanup</span></button>
   </nav>
 
   <main>
 
     <!-- ============== ORGANIZE ============== -->
-    <section id="panel-organize" class="panel active">
+    <section id="panel-organize" class="panel">
 
       <div id="orgConnect" class="hero">
         <h2>Collect every note's images next to the note</h2>
@@ -150,6 +149,8 @@
         </details>
       </div>
 
+      <div class="step-footer"><button class="btn btn-ghost" data-goto="repair">Back: Repair</button><button class="btn btn-primary" data-goto="cleanup">Next: Cleanup</button></div>
+
       <details class="options">
         <summary>Options</summary>
         <label class="checkbox">
@@ -161,7 +162,7 @@
     </section>
 
     <!-- ============== AUDIT ============== -->
-    <section id="panel-audit" class="panel">
+    <section id="panel-audit" class="panel active">
       <div class="panel-head">
         <div>
           <h2>Audit</h2>
@@ -184,12 +185,13 @@
         <div class="stat-card tone-neutral"><div class="num" id="statOnline">0</div><div class="label">Online</div></div>
       </div>
 
-      <div id="auditEmpty" class="empty-state">Select a vault, then run an audit to see results here.</div>
+      <div id="auditEmpty" class="empty-state">Select your vault and the audit runs automatically.<br><button id="auditSelect" class="btn btn-primary" style="margin-top:14px">Select vault folder</button></div>
       <div id="auditResults" class="file-list"></div>
       <div id="auditBroken" class="broken-list" hidden>
         <h3>Broken references</h3>
         <div id="auditBrokenRows"></div>
       </div>
+      <div class="step-footer"><span></span><button class="btn btn-primary" data-goto="repair">Next: Repair</button></div>
     </section>
 
     <!-- ============== REPAIR ============== -->
@@ -235,6 +237,7 @@
           </div>
         </div>
       </div>
+      <div class="step-footer"><button class="btn btn-ghost" data-goto="audit">Back: Audit</button><button class="btn btn-primary" data-goto="organize">Next: Organize</button></div>
     </section>
 
     <!-- ============== CLEANUP ============== -->
@@ -326,6 +329,7 @@
           <div id="emptyFoldersList" class="file-group" style="overflow:hidden"></div>
         </div>
       </div>
+      <div class="step-footer"><button class="btn btn-ghost" data-goto="organize">Back: Organize</button><span class="step-end">Last step. You can rescan any time.</span></div>
     </section>
 
   </main>

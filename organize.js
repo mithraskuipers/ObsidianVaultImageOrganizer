@@ -168,6 +168,9 @@
   function scan() {
     if (busy) return Promise.resolve();
     if (!VO.state.rootHandle) { show('orgConnect'); return Promise.resolve(); }
+    if (!$('auditProgress').hidden) {   // step 1 is still indexing; wait for it
+      return new Promise(function (r) { setTimeout(r, 400); }).then(scan);
+    }
     busy = true;
     show('orgScanning');
     setProgress('orgScan', 'Reading your vault...', 0);
@@ -673,9 +676,14 @@
     $('orgBtnReconnect').hidden = false;
     $('orgBtnReconnect').textContent = 'Reconnect: ' + handle.name;
   });
+  function organizeTabActive() { return $('panel-organize').classList.contains('active'); }
   VO.on('connected', function () {
     $('orgBtnReconnect').hidden = true;
-    scan();
+    if (organizeTabActive()) scan();
+  });
+  // step 3 scans fresh every time it is opened, so it reflects any repairs
+  document.querySelector('.step[data-step="organize"]').addEventListener('click', function () {
+    if (VO.state.rootHandle && !busy && $('orgDone').hidden) scan();
   });
 
   show('orgConnect');

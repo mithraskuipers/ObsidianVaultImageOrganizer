@@ -257,6 +257,14 @@
       $('panel-' + btn.dataset.step).classList.add('active');
     });
   });
+  document.querySelectorAll('[data-goto]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var cur = document.querySelector('.step.active');
+      if (cur && btn.dataset.goto !== cur.dataset.step && btn.textContent.indexOf('Next') === 0) cur.classList.add('done');
+      document.querySelector('.step[data-step="' + btn.dataset.goto + '"]').click();
+      window.scrollTo(0, 0);
+    });
+  });
   document.querySelectorAll('.subtab').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var group = btn.closest('.subtabs');
