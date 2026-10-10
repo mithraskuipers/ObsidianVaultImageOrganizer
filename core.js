@@ -22,11 +22,13 @@
   // ===========================================================================
   // Constants
   // ===========================================================================
-  var IMAGE_EXTENSIONS = ['.webp', '.png', '.jpg', '.jpeg', '.gif'];
+  var IMAGE_EXTENSIONS = ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.bmp', '.avif'];
   var ATTACH_FOLDER = 'attachments';
   var BACKUP_FOLDER = '.vault-organizer-backups';
-  var REGEX_WIKI = /!\[\[([^\]|]+\.(?:webp|png|jpe?g|gif))\]\]/g;
-  var REGEX_STANDARD = /!\[[^\]]*\]\(([^)]+\.(?:webp|png|jpe?g|gif))\)/g;
+  var EXT_PATTERN = 'webp|png|jpe?g|gif|svg|bmp|avif';
+  // Wiki embeds: group 1 = path/name, group 2 = optional |size or |alias suffix.
+  var REGEX_WIKI = new RegExp('!\\[\\[([^\\]|#]+\\.(?:' + EXT_PATTERN + '))((?:[|#][^\\]]*)?)\\]\\]', 'gi');
+  var REGEX_STANDARD = new RegExp('!\\[[^\\]]*\\]\\(([^)]+\\.(?:' + EXT_PATTERN + '))\\)', 'gi');
 
   // ===========================================================================
   // State
@@ -35,10 +37,26 @@
     rootHandle: null,
     pendingHandle: null,
     mdFiles: [],            // {path, name, handle, dirPath, dirHandle}
+    canvasFiles: [],        // .canvas files (can embed images by path)
     imageIndex: new Map(),  // lowercase filename -> [entry]
     pathIndex: new Map(),   // lowercase full path -> entry
     allDirs: []             // {name, handle, path, parentHandle, parentPath}
   };
+
+  // ===========================================================================
+  // Tiny event hub. 'connected' fires when a vault becomes usable, 'pending'
+  // when a previously used vault can be reconnected. A listener added after
+  // the event already happened is called straight away.
+  // ===========================================================================
+  var listeners = {};
+  function on(evt, fn) {
+    (listeners[evt] = listeners[evt] || []).push(fn);
+    if (evt === 'connected' && state.rootHandle) fn(state.rootHandle);
+    if (evt === 'pending' && state.pendingHandle && !state.rootHandle) fn(state.pendingHandle);
+  }
+  function emit(evt, arg) {
+    (listeners[evt] || []).forEach(function (fn) { fn(arg); });
+  }
 
   // ===========================================================================
   // Small DOM helpers
@@ -167,9 +185,10 @@
     vaultPill.classList.add('vault-pill-connected');
     vaultLabel.textContent = name;
     enableActionButtons(true);
+    emit('connected', state.rootHandle);
   }
   function enableActionButtons(on) {
-    ['btnRunAudit', 'btnScanRepairs', 'btnRunConsolidate', 'btnScanOrphans', 'btnScanDuplicates', 'btnScanEmptyFolders']
+    ['btnRunAudit', 'btnScanRepairs', 'btnScanOrphans', 'btnScanDuplicates', 'btnScanEmptyFolders']
       .forEach(function (id) { var b = $(id); if (b) b.disabled = !on; });
   }
 
@@ -208,6 +227,7 @@
         state.pendingHandle = handle;
         btnReconnect.hidden = false;
         btnReconnect.textContent = 'Reconnect: ' + handle.name;
+        emit('pending', handle);
       }
     }).catch(function () { /* ignore - first run, no DB entry yet */ });
   }
@@ -328,6 +348,7 @@
     state.imageIndex = new Map();
     state.pathIndex = new Map();
     state.allDirs = [];
+    state.canvasFiles = [];
     var skipSystem = $('skipSystemFolders').checked;
     var out = { dirs: [], files: [] };
     return walkAsync(state.rootHandle, '', skipSystem, out).then(function () {
@@ -335,6 +356,8 @@
       out.files.forEach(function (f) {
         if (f.name.toLowerCase().endsWith('.md')) {
           state.mdFiles.push({ path: f.path, name: f.name, handle: f.handle, dirPath: f.parentPath, dirHandle: f.parentHandle });
+        } else if (f.name.toLowerCase().endsWith('.canvas')) {
+          state.canvasFiles.push({ path: f.path, name: f.name, handle: f.handle, dirPath: f.parentPath });
         } else {
           var ext = getExt(f.name);
           if (IMAGE_EXTENSIONS.indexOf(ext) !== -1) {
@@ -365,7 +388,11 @@
   // ===========================================================================
   // Reference parsing + resolution
   // ===========================================================================
-  function parseRefs(content) {
+  // perRaw=false (default): one entry per distinct image name/target, which is
+  // what Audit and Repair count. perRaw=true: one entry per distinct raw
+  // reference text (so ![[a.png]] and ![[a.png|300]] are both returned),
+  // which is what Organize needs in order to rewrite every variant.
+  function parseRefs(content, perRaw) {
     var refs = [];
     var seen = new Set();
     var m;
@@ -373,21 +400,21 @@
     while ((m = REGEX_WIKI.exec(content))) {
       var rawInner = m[1];
       var fileName = rawInner.split('/').pop().split('\\').pop();
-      var wkey = 'wiki:' + fileName.toLowerCase();
+      var wkey = perRaw ? 'raw:' + m[0] : 'wiki:' + fileName.toLowerCase();
       if (!seen.has(wkey)) {
         seen.add(wkey);
-        refs.push({ raw: m[0], isOnline: false, fileName: fileName, relPath: null, isWiki: true });
+        refs.push({ raw: m[0], isOnline: false, fileName: fileName, relPath: null, isWiki: true, inner: rawInner, suffix: m[2] || '' });
       }
     }
     REGEX_STANDARD.lastIndex = 0;
     while ((m = REGEX_STANDARD.exec(content))) {
-      var target = m[1].trim();
+      var target = m[1].trim().replace(/^<|>$/g, '');
       var isOnline = /^https?:\/\//i.test(target);
-      var skey = 'std:' + target.toLowerCase();
+      var skey = perRaw ? 'raw:' + m[0] : 'std:' + target.toLowerCase();
       if (!seen.has(skey)) {
         seen.add(skey);
         var sFileName = target.split('/').pop().split('\\').pop();
-        refs.push({ raw: m[0], isOnline: isOnline, fileName: sFileName, relPath: isOnline ? null : target, isWiki: false });
+        refs.push({ raw: m[0], isOnline: isOnline, fileName: sFileName, relPath: isOnline ? null : target, isWiki: false, inner: null, suffix: '' });
       }
     }
     return refs;
@@ -598,7 +625,7 @@
     BACKUP_FOLDER: BACKUP_FOLDER,
     state: state,
     $: $, el: el, escapeHtml: escapeHtml, formatBytes: formatBytes,
-    log: log, confirmModal: confirmModal, setProgress: setProgress,
+    log: log, confirmModal: confirmModal, setProgress: setProgress, on: on,
     getExt: getExt, normalizeRelative: normalizeRelative, relativize: relativize, dirHops: dirHops, isSystemFolder: isSystemFolder,
     buildIndexes: buildIndexes, findImageByExactPath: findImageByExactPath, getOrCreateDir: getOrCreateDir,
     parseRefs: parseRefs, resolveRef: resolveRef, findFuzzyCandidates: findFuzzyCandidates,

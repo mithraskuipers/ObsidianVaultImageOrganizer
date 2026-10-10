@@ -25,7 +25,7 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <div>
         <h1>Obsidian Vault Image Organizer</h1>
-        <p class="brand-sub">Audit, repair, consolidate, and clean up image references in an Obsidian vault</p>
+        <p class="brand-sub">Give every note its own attachments folder, then clear out the old copies</p>
       </div>
     </div>
     <div class="vault-control">
@@ -38,29 +38,134 @@
     </div>
   </header>
 
-  <div class="settings-bar">
-    <label class="checkbox">
-      <input type="checkbox" id="skipSystemFolders" checked>
-      <span>Skip .git and .obsidian folders when scanning</span>
-    </label>
-    <div id="indexSummary" class="index-summary" hidden></div>
-  </div>
-
   <nav class="steps" id="steps">
-    <button class="step active" data-step="audit"><span class="step-num">1</span><span>Audit</span></button>
-    <button class="step" data-step="repair"><span class="step-num">2</span><span>Repair</span></button>
-    <button class="step" data-step="consolidate"><span class="step-num">3</span><span>Consolidate</span></button>
-    <button class="step" data-step="cleanup"><span class="step-num">4</span><span>Cleanup</span></button>
+    <button class="step active" data-step="organize"><span>Organize</span></button>
+    <span class="steps-sep">Extra tools</span>
+    <button class="step" data-step="audit"><span>Audit</span></button>
+    <button class="step" data-step="repair"><span>Repair</span></button>
+    <button class="step" data-step="cleanup"><span>Cleanup</span></button>
   </nav>
 
   <main>
 
+    <!-- ============== ORGANIZE ============== -->
+    <section id="panel-organize" class="panel active">
+
+      <div id="orgConnect" class="hero">
+        <h2>Collect every note's images next to the note</h2>
+        <p class="hero-lead">Choose your vault folder. The tool finds every note and the images it embeds, copies those images into an <code>attachments</code> folder beside each note, and then removes the old copies that nothing needs any more.</p>
+        <div class="hero-actions">
+          <button id="orgBtnSelect" class="btn btn-primary btn-large">Select vault folder</button>
+          <button id="orgBtnReconnect" class="btn btn-ghost btn-large" hidden></button>
+        </div>
+        <ol class="hero-steps">
+          <li><b>Select</b> the vault. It is scanned automatically and nothing changes yet.</li>
+          <li><b>Review</b> what would be copied, relinked and removed.</li>
+          <li><b>Organize</b> with one click. Notes are backed up first.</li>
+        </ol>
+        <p class="hint">Runs entirely in this browser tab. Nothing is uploaded.</p>
+      </div>
+
+      <div id="orgScanning" hidden>
+        <div class="progress">
+          <div class="progress-label"><span id="orgScanProgressText">Reading your vault...</span><span id="orgScanProgressPct"></span></div>
+          <div class="progress-track"><div class="progress-fill" id="orgScanProgressFill"></div></div>
+        </div>
+      </div>
+
+      <div id="orgPlan" hidden>
+        <div class="panel-head">
+          <div>
+            <h2 id="orgPlanTitle"></h2>
+            <p class="panel-desc" id="orgPlanSub"></p>
+          </div>
+          <button id="orgRescan" class="btn btn-ghost">Scan again</button>
+        </div>
+
+        <div class="stat-grid cols-4">
+          <div class="stat-card tone-amber"><div class="num" id="orgStatCopy">0</div><div class="label">Images to copy</div></div>
+          <div class="stat-card tone-teal"><div class="num" id="orgStatPlace">0</div><div class="label">Already in place</div></div>
+          <div class="stat-card tone-accent"><div class="num" id="orgStatRemove">0</div><div class="label">Originals to remove</div></div>
+          <div class="stat-card tone-rust"><div class="num" id="orgStatBroken">0</div><div class="label">Broken links</div></div>
+        </div>
+
+        <div id="orgActionBox" class="action-box">
+          <label class="checkbox action-check">
+            <input type="checkbox" id="orgDeleteOriginals" checked>
+            <span><b>Remove original images afterwards.</b> Only originals that were copied, that no note or canvas uses any more, and whose copy is verified identical.</span>
+          </label>
+          <button id="btnOrganize" class="btn btn-primary btn-large">Organize</button>
+        </div>
+
+        <details id="orgChanges" class="drop">
+          <summary id="orgChangesLabel">Preview</summary>
+          <div id="orgChangeList" class="file-list"></div>
+        </details>
+
+        <div id="orgBrokenBox" class="broken-list" hidden>
+          <h3>Broken references (not touched)</h3>
+          <div id="orgBrokenRows"></div>
+          <p class="broken-hint">The image was not found anywhere in the vault. The Repair tool can search for close matches.</p>
+        </div>
+      </div>
+
+      <div id="orgRunning" hidden>
+        <div class="panel-head"><div><h2>Organizing</h2><p class="panel-desc">Keep this tab open until it finishes.</p></div></div>
+        <div class="progress">
+          <div class="progress-label"><span id="orgProgressText">Starting...</span><span id="orgProgressPct"></span></div>
+          <div class="progress-track"><div class="progress-fill" id="orgProgressFill"></div></div>
+        </div>
+      </div>
+
+      <div id="orgDone" hidden>
+        <div class="panel-head">
+          <div>
+            <h2 id="orgDoneTitle">Done</h2>
+            <p class="panel-desc" id="orgDoneSub"></p>
+          </div>
+          <div class="head-actions">
+            <button id="orgBtnFixBroken" class="btn btn-ghost" hidden>Fix broken links</button>
+            <button id="orgBtnRemoveNow" class="btn btn-danger" hidden></button>
+            <button id="orgBtnAgain" class="btn btn-primary">Scan again</button>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-card tone-accent"><div class="num" id="orgDoneNotes">0</div><div class="label">Notes updated</div></div>
+          <div class="stat-card tone-amber"><div class="num" id="orgDoneCopied">0</div><div class="label">Images copied</div></div>
+          <div class="stat-card tone-teal"><div class="num" id="orgDoneRemoved">0</div><div class="label">Originals removed</div></div>
+          <div class="stat-card tone-neutral"><div class="num" id="orgDoneKept">0</div><div class="label">Originals kept</div></div>
+          <div class="stat-card tone-rust"><div class="num" id="orgDoneBroken">0</div><div class="label">Broken (skipped)</div></div>
+          <div class="stat-card tone-rust"><div class="num" id="orgDoneErrors">0</div><div class="label">Errors</div></div>
+        </div>
+        <div id="orgDoneErrorBox" class="broken-list" hidden>
+          <h3>Error details</h3>
+          <div id="orgDoneErrorRows"></div>
+        </div>
+        <details id="orgLedger" class="drop">
+          <summary id="orgLedgerLabel">Copy ledger</summary>
+          <table class="data-table">
+            <thead><tr><th>Original</th><th>Copied to</th><th style="width:210px">Result</th></tr></thead>
+            <tbody id="orgLedgerBody"></tbody>
+          </table>
+        </details>
+      </div>
+
+      <details class="options">
+        <summary>Options</summary>
+        <label class="checkbox">
+          <input type="checkbox" id="skipSystemFolders" checked>
+          <span>Skip .git and .obsidian folders when scanning</span>
+        </label>
+        <div id="indexSummary" class="index-summary" hidden></div>
+      </details>
+    </section>
+
     <!-- ============== AUDIT ============== -->
-    <section id="panel-audit" class="panel active">
+    <section id="panel-audit" class="panel">
       <div class="panel-head">
         <div>
           <h2>Audit</h2>
-          <p class="panel-desc">Read-only. Shows every image reference in every note as clean, needing consolidation, broken, or an online link. Nothing is changed.</p>
+          <p class="panel-desc">Read-only. Shows every image reference in every note as clean, needing organizing, broken, or an online link. Nothing is changed.</p>
         </div>
         <button id="btnRunAudit" class="btn btn-primary" disabled>Run audit</button>
       </div>
@@ -74,7 +179,7 @@
         <div class="stat-card"><div class="num" id="statMdFiles">0</div><div class="label">Markdown files</div></div>
         <div class="stat-card"><div class="num" id="statTotalRefs">0</div><div class="label">Image refs</div></div>
         <div class="stat-card tone-teal"><div class="num" id="statClean">0</div><div class="label">Clean</div></div>
-        <div class="stat-card tone-amber"><div class="num" id="statNeeds">0</div><div class="label">Needs consolidation</div></div>
+        <div class="stat-card tone-amber"><div class="num" id="statNeeds">0</div><div class="label">Needs organizing</div></div>
         <div class="stat-card tone-rust"><div class="num" id="statBroken">0</div><div class="label">Broken</div></div>
         <div class="stat-card tone-neutral"><div class="num" id="statOnline">0</div><div class="label">Online</div></div>
       </div>
@@ -132,47 +237,6 @@
       </div>
     </section>
 
-    <!-- ============== CONSOLIDATE ============== -->
-    <section id="panel-consolidate" class="panel">
-      <div class="panel-head">
-        <div>
-          <h2>Consolidate</h2>
-          <p class="panel-desc">Copies every referenced image into an <code>attachments/</code> folder next to its note, and rewrites references to <code>![[attachments/filename.ext]]</code>.</p>
-        </div>
-        <button id="btnRunConsolidate" class="btn btn-primary" disabled>Run consolidate</button>
-      </div>
-
-      <div class="callout warn">
-        <strong>This modifies your vault.</strong>
-        <ul>
-          <li>An <code>attachments/</code> folder is created next to every note that needs one.</li>
-          <li>Images are <strong>copied</strong>, not moved - originals are left in place.</li>
-          <li>Every local image reference is rewritten to the wiki-link form.</li>
-          <li>Broken references (image not found anywhere in the vault) are skipped and reported, never guessed at.</li>
-          <li>Every note is backed up before being rewritten, and a write is refused if it would shrink or empty the note.</li>
-        </ul>
-        You'll be asked to confirm before anything is written. Recommended order: Audit → Repair → Consolidate → Audit → Cleanup.
-      </div>
-
-      <div id="consolidateProgress" class="progress" hidden>
-        <div class="progress-label"><span id="consolidateProgressText">Processing…</span><span id="consolidateProgressPct"></span></div>
-        <div class="progress-track"><div class="progress-fill" id="consolidateProgressFill"></div></div>
-      </div>
-
-      <div id="consolidateStats" class="stat-grid" hidden>
-        <div class="stat-card"><div class="num" id="cStatMdProcessed">0</div><div class="label">Notes processed</div></div>
-        <div class="stat-card tone-accent"><div class="num" id="cStatMdModified">0</div><div class="label">Notes rewritten</div></div>
-        <div class="stat-card tone-teal"><div class="num" id="cStatClean">0</div><div class="label">Already clean</div></div>
-        <div class="stat-card tone-amber"><div class="num" id="cStatCopied">0</div><div class="label">Images copied</div></div>
-        <div class="stat-card tone-rust"><div class="num" id="cStatBroken">0</div><div class="label">Broken (skipped)</div></div>
-        <div class="stat-card tone-rust"><div class="num" id="cStatErrors">0</div><div class="label">Errors</div></div>
-      </div>
-      <div id="consolidateErrors" class="broken-list" hidden>
-        <h3>Error details</h3>
-        <div id="consolidateErrorRows"></div>
-      </div>
-    </section>
-
     <!-- ============== CLEANUP ============== -->
     <section id="panel-cleanup" class="panel">
       <div class="panel-head">
@@ -220,7 +284,7 @@
           <button id="btnScanDuplicates" class="btn btn-primary" disabled>Scan for duplicates</button>
         </div>
         <div class="callout warn" style="margin-bottom:16px">
-          Run <strong>Consolidate</strong> first so every reference points at an <code>attachments/</code> copy - deleting duplicates beforehand can leave broken references in your notes.
+          Run <strong>Organize</strong> first so every reference points at an <code>attachments/</code> copy - deleting duplicates beforehand can leave broken references in your notes.
         </div>
         <div id="duplicatesProgress" class="progress" hidden>
           <div class="progress-label"><span id="duplicatesProgressText">Hashing files…</span><span id="duplicatesProgressPct"></span></div>
@@ -284,5 +348,6 @@
 
 <script src="core.js"></script>
 <script src="features.js"></script>
+<script src="organize.js"></script>
 </body>
 </html>

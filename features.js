@@ -1,14 +1,13 @@
 /*!
  * Obsidian Vault Image Organizer - features.js
  * ------------------------------------
- * The four workflow steps:
+ * The extra tools (the main one-click flow lives in organize.js):
  *   1. Audit       - read-only report of every image reference.
  *   2. Repair       - relinks broken image references to wherever the file
  *                      actually lives anywhere in the vault, fixes messy
  *                      path syntax, and suggests fuzzy matches for refs that
  *                      can't be resolved exactly (never auto-applied).
- *   3. Consolidate  - copies images into attachments/ and rewrites refs.
- *   4. Cleanup      - orphaned images, duplicate images, and empty folders
+ *   3. Cleanup      - orphaned images, duplicate images, and empty folders
  *                      (structure cleanup).
  *
  * Every write goes through VO.safeWriteMarkdown (backup + never-shrink
@@ -88,7 +87,7 @@
 
       return step().then(function () {
         renderAudit(results, totals, brokenList);
-        log('Audit complete - ' + totals.refs + ' refs (' + totals.clean + ' clean, ' + totals.needs + ' need consolidation, ' + totals.broken + ' broken, ' + totals.online + ' online)', 'ok');
+        log('Audit complete - ' + totals.refs + ' refs (' + totals.clean + ' clean, ' + totals.needs + ' need organizing, ' + totals.broken + ' broken, ' + totals.online + ' online)', 'ok');
       });
     }).catch(function (e) {
       log('Audit failed: ' + e.message, 'err');
@@ -169,7 +168,7 @@
       var key = r.sourceEntry.name.toLowerCase();
       var sameNameCount = (VO.state.imageIndex.get(key) || []).length;
       var targetInner = sameNameCount === 1 ? r.sourceEntry.name : r.sourcePath;
-      return '![[' + targetInner + ']]';
+      return '![[' + targetInner + (ref.suffix || '') + ']]';
     } else {
       var relTarget = VO.relativize(mdDirPath, r.sourcePath);
       var altMatch = /^!\[([^\]]*)\]/.exec(ref.raw);
@@ -331,7 +330,7 @@
           var altMatch = /^!\[([^\]]*)\]/.exec(sg.ref.raw);
           var alt = altMatch ? altMatch[1] : '';
           var newRaw = sg.ref.isWiki
-            ? '![[' + chosen.entry.path + ']]'
+            ? '![[' + chosen.entry.path + (sg.ref.suffix || '') + ']]'
             : '![' + alt + '](' + VO.relativize(grp.dirPath, chosen.entry.path) + ')';
           replacements.push({ oldRaw: sg.ref.raw, newRaw: newRaw });
         }
@@ -379,156 +378,6 @@
       });
     });
   });
-
-  // ===========================================================================
-  // CONSOLIDATE
-  // ===========================================================================
-  $('btnRunConsolidate').addEventListener('click', function () {
-    confirmModal(
-      'Consolidate the vault?',
-      'This creates <code>attachments/</code> folders, copies images into them, and rewrites image references in your notes.<br><br>' +
-      'Images are copied, never moved - your originals stay where they are. Every note is backed up to <code>' + VO.BACKUP_FOLDER + '/</code> before it is rewritten, and a write is refused if it would shrink or empty the note.',
-      'Yes, consolidate'
-    ).then(function (ok) {
-      if (!ok) return;
-      runConsolidate();
-    });
-  });
-
-  function runConsolidate() {
-    var btn = $('btnRunConsolidate');
-    btn.disabled = true;
-    $('consolidateStats').hidden = true;
-    $('consolidateErrors').hidden = true;
-    var prog = $('consolidateProgress');
-    prog.hidden = false;
-    setProgress('consolidate', 'Building indexes…', 0);
-
-    VO.buildIndexes().then(function () {
-      var stats = { mdProcessed: 0, mdModified: 0, totalRefs: 0, alreadyClean: 0, copied: 0, broken: 0, errors: 0, errorDetails: [] };
-      var n = VO.state.mdFiles.length;
-      var i = 0;
-
-      function step() {
-        if (i >= n) return Promise.resolve();
-        var md = VO.state.mdFiles[i];
-        setProgress('consolidate', md.path, ((i + 1) / Math.max(n, 1)) * 100);
-
-        return md.handle.getFile().then(function (file) { return file.text(); }).then(function (content) {
-          var originalContent = content;
-          var refs = VO.parseRefs(content).filter(function (r) { return !r.isOnline; });
-          stats.mdProcessed++;
-          if (refs.length === 0) { i++; return step(); }
-          stats.totalRefs += refs.length;
-
-          var chain = Promise.resolve();
-
-          refs.forEach(function (ref) {
-            chain = chain.then(function () {
-              var r = VO.resolveRef(ref, md.dirPath);
-              if (!r.found) {
-                stats.broken++;
-                log('BROKEN (skipped): ' + ref.fileName + ' in ' + md.path, 'warn');
-                return;
-              }
-              var destPath = (md.dirPath ? md.dirPath + '/' : '') + VO.ATTACH_FOLDER + '/' + ref.fileName;
-
-              var copyStep;
-              if (r.isClean) {
-                stats.alreadyClean++;
-                copyStep = Promise.resolve();
-              } else {
-                var existing = VO.findImageByExactPath(destPath);
-                if (existing) {
-                  stats.alreadyClean++;
-                  copyStep = Promise.resolve();
-                } else {
-                  copyStep = VO.getOrCreateDir(md.dirHandle, VO.ATTACH_FOLDER).then(function (attachDirHandle) {
-                    return r.sourceEntry.handle.getFile().then(function (srcFile) {
-                      return attachDirHandle.getFileHandle(ref.fileName, { create: true }).then(function (destHandle) {
-                        return destHandle.createWritable().then(function (writable) {
-                          return writable.write(srcFile).then(function () { return writable.close(); }).then(function () {
-                            stats.copied++;
-                            var newEntry = {
-                              path: destPath, name: ref.fileName, handle: destHandle,
-                              dirPath: (md.dirPath ? md.dirPath + '/' : '') + VO.ATTACH_FOLDER, dirHandle: attachDirHandle
-                            };
-                            VO.state.pathIndex.set(destPath.toLowerCase(), newEntry);
-                            var key = ref.fileName.toLowerCase();
-                            if (!VO.state.imageIndex.has(key)) VO.state.imageIndex.set(key, []);
-                            VO.state.imageIndex.get(key).push(newEntry);
-                            log('Copied ' + ref.fileName + ' → ' + destPath, 'ok');
-                          });
-                        });
-                      });
-                    });
-                  }).catch(function (e) {
-                    stats.errors++;
-                    var msg = 'Copy error for ' + ref.fileName + ' in ' + md.path + ': ' + e.message;
-                    stats.errorDetails.push(msg);
-                    log(msg, 'err');
-                  });
-                }
-              }
-
-              return copyStep.then(function () {
-                var newRef = '![[' + VO.ATTACH_FOLDER + '/' + ref.fileName + ']]';
-                if (ref.raw !== newRef) {
-                  content = content.split(ref.raw).join(newRef);
-                }
-              });
-            });
-          });
-
-          return chain.then(function () {
-            if (content === originalContent) { i++; return step(); }
-            return VO.safeWriteMarkdown(md, originalContent, content).then(function (res) {
-              if (!res.skipped) {
-                stats.mdModified++;
-                log('Rewrote references in ' + md.path, 'ok');
-              }
-            }).catch(function (e) {
-              stats.errors++;
-              var msg = 'Write refused for ' + md.path + ': ' + e.message;
-              stats.errorDetails.push(msg);
-              log(msg, 'err');
-            }).then(function () { i++; return step(); });
-          });
-        }).catch(function (e) {
-          log('Read error in ' + md.path + ': ' + e.message, 'err');
-          i++;
-          return step();
-        });
-      }
-
-      return step().then(function () { renderConsolidate(stats); });
-    }).catch(function (e) {
-      log('Consolidate failed: ' + e.message, 'err');
-    }).then(function () {
-      prog.hidden = true;
-      btn.disabled = false;
-    });
-  }
-
-  function renderConsolidate(stats) {
-    $('cStatMdProcessed').textContent = stats.mdProcessed;
-    $('cStatMdModified').textContent = stats.mdModified;
-    $('cStatClean').textContent = stats.alreadyClean;
-    $('cStatCopied').textContent = stats.copied;
-    $('cStatBroken').textContent = stats.broken;
-    $('cStatErrors').textContent = stats.errors;
-    $('consolidateStats').hidden = false;
-
-    if (stats.errorDetails.length > 0) {
-      $('consolidateErrors').hidden = false;
-      var rowsEl = $('consolidateErrorRows');
-      rowsEl.innerHTML = '';
-      stats.errorDetails.forEach(function (e) {
-        rowsEl.appendChild(el('div', 'row', escapeHtml(e)));
-      });
-    }
-    log('Consolidate complete - ' + stats.copied + ' copied, ' + stats.mdModified + ' notes rewritten, ' + stats.broken + ' broken, ' + stats.errors + ' errors', 'ok');
-  }
 
   // ===========================================================================
   // CLEANUP: ORPHANS
