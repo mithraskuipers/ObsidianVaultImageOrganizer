@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>Obsidian Vault Image Organizer</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=20261117.3">
 </head>
 <body>
 
@@ -38,12 +41,22 @@
     </div>
   </header>
 
-  <nav class="steps" id="steps">
-    <button class="step active" data-step="audit"><span class="step-num">1</span><span>Audit</span></button>
-    <button class="step" data-step="repair"><span class="step-num">2</span><span>Repair</span></button>
-    <button class="step" data-step="organize"><span class="step-num">3</span><span>Organize</span></button>
-    <button class="step" data-step="cleanup"><span class="step-num">4</span><span>Cleanup</span></button>
+  <nav class="steps" id="steps" aria-label="Workflow steps">
+    <button class="step active" data-step="audit" aria-current="step"><span class="step-num">1</span><span class="step-label">Audit<small>Understand</small></span></button>
+    <button class="step" data-step="repair"><span class="step-num">2</span><span class="step-label">Repair<small>Relink</small></span></button>
+    <button class="step" data-step="organize"><span class="step-num">3</span><span class="step-label">Organize<small>Consolidate</small></span></button>
+    <button class="step" data-step="cleanup"><span class="step-num">4</span><span class="step-label">Cleanup<small>Remove leftovers</small></span></button>
   </nav>
+
+  <div class="workflow-status" id="workflowStatus" role="status" aria-live="polite">
+    <span class="workflow-status-mark" aria-hidden="true"></span>
+    <div class="workflow-status-copy">
+      <span class="workflow-kicker" id="workflowKicker">STEP 1 · READ-ONLY</span>
+      <strong id="workflowTitle">Start with an audit</strong>
+      <span id="workflowTask">Select a vault to see what needs attention.</span>
+    </div>
+    <span class="workflow-safety" id="workflowSafety">Nothing changes during Audit</span>
+  </div>
 
   <main>
 
@@ -67,7 +80,7 @@
 
       <div id="orgScanning" hidden>
         <div class="progress">
-          <div class="progress-label"><span id="orgScanProgressText">Reading your vault...</span><span id="orgScanProgressPct"></span></div>
+        <div class="progress-label" aria-live="polite"><span id="orgScanProgressText">Reading your vault...</span><span id="orgScanProgressPct"></span></div>
           <div class="progress-track"><div class="progress-fill" id="orgScanProgressFill"></div></div>
         </div>
       </div>
@@ -111,7 +124,7 @@
       <div id="orgRunning" hidden>
         <div class="panel-head"><div><h2>Organizing</h2><p class="panel-desc">Keep this tab open until it finishes.</p></div></div>
         <div class="progress">
-          <div class="progress-label"><span id="orgProgressText">Starting...</span><span id="orgProgressPct"></span></div>
+        <div class="progress-label" aria-live="polite"><span id="orgProgressText">Starting...</span><span id="orgProgressPct"></span></div>
           <div class="progress-track"><div class="progress-fill" id="orgProgressFill"></div></div>
         </div>
       </div>
@@ -172,9 +185,10 @@
       </div>
 
       <div id="auditProgress" class="progress" hidden>
-        <div class="progress-label"><span id="auditProgressText">Scanning…</span><span id="auditProgressPct"></span></div>
+        <div class="progress-label" aria-live="polite"><span id="auditProgressText">Scanning…</span><span id="auditProgressPct"></span></div>
         <div class="progress-track"><div class="progress-fill" id="auditProgressFill"></div></div>
       </div>
+      <div id="auditIndexWarning" class="callout warn" hidden></div>
 
       <div id="auditStats" class="stat-grid" hidden>
         <div class="stat-card"><div class="num" id="statMdFiles">0</div><div class="label">Markdown files</div></div>
@@ -215,7 +229,7 @@
       </div>
 
       <div id="repairProgress" class="progress" hidden>
-        <div class="progress-label"><span id="repairProgressText">Scanning…</span><span id="repairProgressPct"></span></div>
+        <div class="progress-label" aria-live="polite"><span id="repairProgressText">Scanning…</span><span id="repairProgressPct"></span></div>
         <div class="progress-track"><div class="progress-fill" id="repairProgressFill"></div></div>
       </div>
 
@@ -350,8 +364,8 @@
     </div>
   </div>
 
-<script src="core.js"></script>
-<script src="features.js"></script>
-<script src="organize.js"></script>
+<script src="core.js?v=20261117.3"></script>
+<script src="features.js?v=20261117.3"></script>
+<script src="organize.js?v=20261117.3"></script>
 </body>
 </html>

@@ -554,6 +554,7 @@
       return writeRunLog(ledger, stats);
     }).then(function () {
       log('Organize complete: ' + stats.copied + ' copied, ' + stats.notesUpdated + ' notes rewritten, ' + stats.removed + ' originals removed, ' + stats.kept + ' kept, ' + stats.errors + ' errors', stats.errors ? 'warn' : 'ok');
+      VO.setWorkflowStatus('organize', stats.errors ? 'Organize finished with warnings. Review the results and error details.' : 'Organize complete. Run another audit to verify the new links.');
       renderDone();
     }).catch(function (e) {
       log('Organize failed: ' + e.message, 'err');

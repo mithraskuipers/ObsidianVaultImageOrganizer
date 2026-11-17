@@ -35,11 +35,16 @@
     $('auditResults').innerHTML = '';
     $('auditBroken').hidden = true;
     $('auditStats').hidden = true;
+    $('auditIndexWarning').hidden = true;
     var prog = $('auditProgress');
     prog.hidden = false;
     setProgress('audit', 'Building indexes…', 0);
 
     VO.buildIndexes().then(function () {
+      if (VO.state.indexWarnings && VO.state.indexWarnings.length) {
+        $('auditIndexWarning').hidden = false;
+        $('auditIndexWarning').innerHTML = '<strong>Some folders could not be read.</strong> The results below cover the readable part of the vault. Check the activity log and verify access before making cleanup changes.';
+      }
       var totals = { refs: 0, clean: 0, needs: 0, broken: 0, online: 0 };
       var brokenList = [];
       var results = [];
@@ -88,9 +93,15 @@
       return step().then(function () {
         renderAudit(results, totals, brokenList);
         log('Audit complete - ' + totals.refs + ' refs (' + totals.clean + ' clean, ' + totals.needs + ' need organizing, ' + totals.broken + ' broken, ' + totals.online + ' online)', 'ok');
+        VO.setWorkflowStatus('audit', 'Audit complete. Review the counts, then continue to Repair if needed.');
       });
     }).catch(function (e) {
       log('Audit failed: ' + e.message, 'err');
+      $('auditEmpty').hidden = false;
+      $('auditEmpty').innerHTML = '<strong>Could not read this vault.</strong><br><span class="empty-detail">' + escapeHtml(e.message || 'The folder could not be indexed.') + '</span><br><button id="auditRetry" class="btn btn-primary" style="margin-top:14px">Try again</button>';
+      var retry = $('auditRetry');
+      if (retry) retry.addEventListener('click', function () { btn.click(); });
+      VO.setWorkflowStatus('audit', 'The vault could not be indexed. Check permission or try selecting the vault folder again.');
     }).then(function () {
       prog.hidden = true;
       btn.disabled = false;
@@ -243,6 +254,7 @@
         repairGroups = groups;
         renderRepairs(totals);
         log('Repair scan complete - ' + totals.fixable + ' fixable, ' + totals.suggestions + ' possible match(es), ' + totals.unmatched + ' unmatched', 'ok');
+        VO.setWorkflowStatus('repair', 'Repair scan complete. Review every proposed change before applying it.');
       });
     }).catch(function (e) {
       log('Repair scan failed: ' + e.message, 'err');
@@ -377,6 +389,7 @@
       });
       chain.then(function () {
         log('Repair apply complete - ' + applied + ' note(s) updated' + (errors ? ', ' + errors + ' refused/error(s)' : ''), errors ? 'warn' : 'ok');
+        VO.setWorkflowStatus('repair', errors ? 'Repair finished with warnings. Check the activity log before continuing.' : 'Repair complete. Continue to Organize when the links look right.');
         btn.disabled = false;
         $('btnScanRepairs').click(); // rescan so the panel reflects the new state
       });
@@ -400,6 +413,7 @@
       $('orphansProgressText').textContent = 'Reading references from notes…';
       return VO.buildReferenceSets();
     }).then(function (sets) {
+      if (sets.unreadable) throw new Error('cleanup stopped: one or more notes or canvases could not be read');
       $('orphansProgressText').textContent = 'Finding orphans…';
       orphanRows = [];
       VO.state.imageIndex.forEach(function (entries, key) {
@@ -429,6 +443,7 @@
       $('orphansEmpty').hidden = false;
       $('orphansEmpty').textContent = 'No orphaned images found - vault is clean.';
       log('Orphan scan complete - no orphans found', 'ok');
+      VO.setWorkflowStatus('cleanup', 'Orphan scan complete. No unreferenced images were found.');
       return Promise.resolve();
     }
 
@@ -455,6 +470,7 @@
       $('orphansSummary').textContent = orphanRows.length + ' orphaned file(s) - ' + formatBytes(totalSize) + ' reclaimable';
       $('orphansResults').hidden = false;
       log('Orphan scan complete - ' + orphanRows.length + ' orphan(s), ' + formatBytes(totalSize) + ' reclaimable', 'ok');
+      VO.setWorkflowStatus('cleanup', 'Orphan scan complete. Review the selected files before deleting anything.');
     });
   }
 
@@ -478,6 +494,10 @@
     ).then(function (ok) {
       if (!ok) return;
       return VO.buildReferenceSets().then(function (sets) {
+        if (sets.unreadable) {
+          log('Skipped deletion: one or more notes or canvases could not be read.', 'warn');
+          return;
+        }
         var toDelete = [];
         selected.forEach(function (r) {
           var stillReferenced = sets.referencedNames.has(r.entry.name.toLowerCase()) || sets.referencedPaths.has(r.entry.path.toLowerCase());
@@ -576,6 +596,7 @@
       $('duplicatesEmpty').hidden = false;
       $('duplicatesEmpty').textContent = 'No duplicate image content found.';
       log('Duplicate scan complete - no duplicates found', 'ok');
+      VO.setWorkflowStatus('cleanup', 'Duplicate scan complete. No duplicate image content was found.');
       return;
     }
     var totalRedundant = 0;
@@ -593,6 +614,7 @@
     $('duplicatesSummary').textContent = dupGroups.length + ' duplicate group(s) - ' + totalRedundant + ' redundant file(s)';
     $('duplicatesResults').hidden = false;
     log('Duplicate scan complete - ' + dupGroups.length + ' group(s), ' + totalRedundant + ' redundant file(s)', 'ok');
+    VO.setWorkflowStatus('cleanup', 'Duplicate scan complete. Review which redundant copies should be removed.');
   }
 
   $('dupSelectAllRedundant').addEventListener('click', function () {
@@ -616,6 +638,10 @@
     ).then(function (ok) {
       if (!ok) return;
       return VO.buildReferenceSets().then(function (sets) {
+        if (sets.unreadable) {
+          log('Skipped deletion: one or more notes or canvases could not be read.', 'warn');
+          return;
+        }
         var toDelete = [];
         selected.forEach(function (s) {
           // Duplicates share content (and often a filename) with the
@@ -716,6 +742,7 @@
       $('emptyFoldersEmpty').hidden = false;
       $('emptyFoldersEmpty').textContent = 'No empty folders found - structure is clean.';
       log('Empty folder scan complete - none found', 'ok');
+      VO.setWorkflowStatus('cleanup', 'Empty-folder scan complete. The folder structure is clean.');
       return;
     }
     emptyFolderRows.forEach(function (d, idx) {
@@ -726,6 +753,7 @@
     $('emptyFoldersSummary').textContent = emptyFolderRows.length + ' empty folder(s)';
     $('emptyFoldersResults').hidden = false;
     log('Empty folder scan complete - ' + emptyFolderRows.length + ' found', 'ok');
+    VO.setWorkflowStatus('cleanup', 'Empty-folder scan complete. Select only folders you are sure can be removed.');
   }
 
   $('emptyFoldersSelectAll').addEventListener('click', function () {

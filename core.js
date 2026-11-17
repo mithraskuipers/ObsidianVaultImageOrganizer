@@ -40,7 +40,8 @@
     canvasFiles: [],        // .canvas files (can embed images by path)
     imageIndex: new Map(),  // lowercase filename -> [entry]
     pathIndex: new Map(),   // lowercase full path -> entry
-    allDirs: []             // {name, handle, path, parentHandle, parentPath}
+    allDirs: [],             // {name, handle, path, parentHandle, parentPath}
+    indexWarnings: []        // folders that could not be enumerated
   };
 
   // ===========================================================================
@@ -180,11 +181,29 @@
   var btnSelectVault = $('btnSelectVault');
   var btnReconnect = $('btnReconnect');
   var indexSummary = $('indexSummary');
+  var workflowTitleEl = $('workflowTitle');
+  var workflowTaskEl = $('workflowTask');
+  var workflowKickerEl = $('workflowKicker');
+  var workflowSafetyEl = $('workflowSafety');
+  var workflowSteps = {
+    audit: { number: '1', mode: 'READ-ONLY', title: 'Start with an audit', task: 'Select a vault to see what needs attention.', safety: 'Nothing changes during Audit' },
+    repair: { number: '2', mode: 'REVIEW + APPLY', title: 'Repair only what is understood', task: 'Review deterministic fixes and possible matches before applying them.', safety: 'Notes are backed up before writing' },
+    organize: { number: '3', mode: 'COPY + REWRITE', title: 'Give each note a local attachments folder', task: 'Review the plan, then copy images and rewrite links.', safety: 'Originals are optional and verified before removal' },
+    cleanup: { number: '4', mode: 'REVIEW + REMOVE', title: 'Clean up what is no longer needed', task: 'Scan first, select deliberately, and delete only confirmed leftovers.', safety: 'Unreadable files block destructive cleanup' }
+  };
+  function setWorkflowStatus(step, task) {
+    var meta = workflowSteps[step] || workflowSteps.audit;
+    if (workflowKickerEl) workflowKickerEl.textContent = 'STEP ' + meta.number + ' · ' + meta.mode;
+    if (workflowTitleEl) workflowTitleEl.textContent = meta.title;
+    if (workflowTaskEl) workflowTaskEl.textContent = task || meta.task;
+    if (workflowSafetyEl) workflowSafetyEl.textContent = meta.safety;
+  }
 
   function setVaultConnected(name) {
     vaultPill.classList.add('vault-pill-connected');
     vaultLabel.textContent = name;
     enableActionButtons(true);
+    setWorkflowStatus('audit', 'Vault connected. The read-only audit is starting…');
     emit('connected', state.rootHandle);
   }
   function enableActionButtons(on) {
@@ -251,10 +270,15 @@
   // ===========================================================================
   document.querySelectorAll('.step').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      document.querySelectorAll('.step').forEach(function (b) { b.classList.remove('active'); });
+      document.querySelectorAll('.step').forEach(function (b) {
+        b.classList.remove('active');
+        b.removeAttribute('aria-current');
+      });
       document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
       btn.classList.add('active');
+      btn.setAttribute('aria-current', 'step');
       $('panel-' + btn.dataset.step).classList.add('active');
+      setWorkflowStatus(btn.dataset.step);
     });
   });
   document.querySelectorAll('[data-goto]').forEach(function (btn) {
@@ -307,7 +331,8 @@
     return (as.length - c) + (bs.length - c);
   }
   function isSystemFolder(name) {
-    return name === '.git' || name === '.obsidian' || name === BACKUP_FOLDER;
+    var lower = String(name).toLowerCase();
+    return lower === '.git' || lower === '.obsidian' || lower === BACKUP_FOLDER.toLowerCase();
   }
   // Relative path from a markdown file's directory to a target vault path,
   // used by Repair when rewriting standard-style ![]() references.
@@ -345,6 +370,15 @@
           out.files.push({ name: name, handle: handle, path: entryPath, parentHandle: dirHandle, parentPath: dirPath });
           return step();
         }
+      }).catch(function (e) {
+        var failedPath = dirPath || '(vault root)';
+        out.errors.push({ path: failedPath, message: e && e.message ? e.message : 'access denied' });
+        // A single inaccessible child folder must not hide the rest of the
+        // vault. The root itself is different: without it, the index is not
+        // trustworthy and the caller should show a clear failure.
+        if (!dirPath) return Promise.reject(e);
+        log('Could not scan folder ' + failedPath + ': ' + (e.message || 'access denied'), 'warn');
+        return Promise.resolve();
       });
     }
     return step();
@@ -358,9 +392,10 @@
     state.allDirs = [];
     state.canvasFiles = [];
     var skipSystem = $('skipSystemFolders').checked;
-    var out = { dirs: [], files: [] };
+    var out = { dirs: [], files: [], errors: [] };
     return walkAsync(state.rootHandle, '', skipSystem, out).then(function () {
       state.allDirs = out.dirs;
+      state.indexWarnings = out.errors;
       out.files.forEach(function (f) {
         if (f.name.toLowerCase().endsWith('.md')) {
           state.mdFiles.push({ path: f.path, name: f.name, handle: f.handle, dirPath: f.parentPath, dirHandle: f.parentHandle });
@@ -381,7 +416,11 @@
       state.imageIndex.forEach(function (arr) { totalImages += arr.length; });
       log('Markdown files: ' + state.mdFiles.length + '  |  unique image names: ' + state.imageIndex.size + '  (' + totalImages + ' files total)', 'ok');
       indexSummary.hidden = false;
-      indexSummary.innerHTML = '<b>' + state.mdFiles.length + '</b> notes &nbsp;·&nbsp; <b>' + totalImages + '</b> images &nbsp;·&nbsp; <b>' + state.imageIndex.size + '</b> unique names';
+      indexSummary.innerHTML = '<b>' + state.mdFiles.length + '</b> notes &nbsp;·&nbsp; <b>' + totalImages + '</b> images &nbsp;·&nbsp; <b>' + state.imageIndex.size + '</b> unique names' +
+        (out.errors.length ? ' &nbsp;·&nbsp; <span class="index-warning">' + out.errors.length + ' folder' + (out.errors.length === 1 ? '' : 's') + ' skipped</span>' : '');
+      if (out.errors.length) {
+        log('Index completed with warnings: ' + out.errors.length + ' folder(s) could not be scanned. See the activity log.', 'warn');
+      }
     });
   }
 
@@ -530,6 +569,7 @@
     var referencedNames = new Set();
     var referencedPaths = new Set();
     var resolvedPaths = new Set();
+    var unreadable = false;
     var n = state.mdFiles.length;
     var i = 0;
     function step() {
@@ -546,11 +586,39 @@
         return step();
       }).catch(function (e) {
         log('Read error in ' + md.path + ': ' + e.message, 'err');
+        unreadable = true;
         i++;
         return step();
       });
     }
-    return step().then(function () { return { referencedNames: referencedNames, referencedPaths: referencedPaths, resolvedPaths: resolvedPaths }; });
+    function canvasStep(j) {
+      if (j >= state.canvasFiles.length) return Promise.resolve();
+      var canvas = state.canvasFiles[j];
+      return canvas.handle.getFile().then(function (file) { return file.text(); }).then(function (content) {
+        // Canvas image nodes store their file path as a JSON string rather
+        // than a Markdown embed. Track both the spelling and the resolved
+        // physical path so cleanup cannot remove canvas-only images.
+        var re = /["']([^"'\r\n]*\.(?:webp|png|jpe?g|gif|svg|bmp|avif))["']/gi;
+        var m;
+        while ((m = re.exec(content))) {
+          var rawPath = m[1].replace(/\\/g, '/');
+          var name = rawPath.split('/').pop().toLowerCase();
+          referencedNames.add(name);
+          var relative = normalizeRelative(canvas.dirPath, rawPath).toLowerCase();
+          var rooted = normalizeRelative('', rawPath).toLowerCase();
+          referencedPaths.add(relative);
+          referencedPaths.add(rooted);
+          var resolved = findImageByExactPath(relative) || findImageByExactPath(rooted);
+          if (resolved) resolvedPaths.add(resolved.path.toLowerCase());
+        }
+      }).catch(function (e) {
+        log('Read error in ' + canvas.path + ': ' + e.message, 'err');
+        unreadable = true;
+      }).then(function () { return canvasStep(j + 1); });
+    }
+    return step().then(function () { return canvasStep(0); }).then(function () {
+      return { referencedNames: referencedNames, referencedPaths: referencedPaths, resolvedPaths: resolvedPaths, unreadable: unreadable };
+    });
   }
 
   // ===========================================================================
@@ -610,13 +678,19 @@
     if (IMAGE_EXTENSIONS.indexOf(ext) === -1) {
       return Promise.reject(new Error('refused: not a recognised image extension (' + entry.name + ')'));
     }
-    return entry.dirHandle.removeEntry(entry.name);
+    // Re-fetch the entry immediately before deletion. This prevents a stale
+    // scan result from deleting a path that no longer exists or has changed
+    // kind since the scan.
+    return entry.dirHandle.getFileHandle(entry.name).then(function (current) {
+      return entry.dirHandle.removeEntry(current.name);
+    });
   }
 
   // ===========================================================================
   // Progress helper
   // ===========================================================================
   function setProgress(prefix, text, pct) {
+    if (workflowTaskEl && text) workflowTaskEl.textContent = text;
     $(prefix + 'ProgressText') && ($(prefix + 'ProgressText').textContent = text);
     var pctEl = $(prefix + 'ProgressPct');
     var fillEl = $(prefix + 'ProgressFill');
@@ -633,7 +707,7 @@
     BACKUP_FOLDER: BACKUP_FOLDER,
     state: state,
     $: $, el: el, escapeHtml: escapeHtml, formatBytes: formatBytes,
-    log: log, confirmModal: confirmModal, setProgress: setProgress, on: on,
+    log: log, confirmModal: confirmModal, setProgress: setProgress, setWorkflowStatus: setWorkflowStatus, on: on,
     getExt: getExt, normalizeRelative: normalizeRelative, relativize: relativize, dirHops: dirHops, isSystemFolder: isSystemFolder,
     buildIndexes: buildIndexes, findImageByExactPath: findImageByExactPath, getOrCreateDir: getOrCreateDir,
     parseRefs: parseRefs, resolveRef: resolveRef, findFuzzyCandidates: findFuzzyCandidates,

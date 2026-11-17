@@ -36,6 +36,8 @@ The app is just static files (`index.html`, `styles.css`, `core.js`, `features.j
 
 **Windows:** double-click `start-server.bat`. It starts a local web server, opens the app in your browser automatically, and also prints a network URL so you can reach it from other devices on the same Wi-Fi/LAN.
 
+The included server sends no-cache headers, so refreshing the app checks the latest HTML, CSS, and JavaScript automatically. You should not need to clear the browser cache or use a private window after an update.
+
 **Manually (any OS):** run any static file server from the project folder, e.g.:
 
 ```bash

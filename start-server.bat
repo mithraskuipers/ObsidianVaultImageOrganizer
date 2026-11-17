@@ -71,7 +71,7 @@ echo.
 REM ------------------------------------------------------------------
 REM Start the server in its own minimized window, then open the page
 REM ------------------------------------------------------------------
-start "%SERVER_TITLE%" /min cmd /c "%PYCMD% -m http.server %PORT% --bind 0.0.0.0"
+start "%SERVER_TITLE%" /min cmd /c "%PYCMD% server.py %PORT%"
 
 timeout /t 2 /nobreak >nul
 
