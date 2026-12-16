@@ -7,10 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>Obsidian Vault Image Organizer</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261117.3">
+<link rel="stylesheet" href="styles.css?v=20261216.1">
 </head>
 <body>
 
@@ -28,7 +25,7 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <div>
         <h1>Obsidian Vault Image Organizer</h1>
-        <p class="brand-sub">Step by step: give every note its own attachments folder, then clear out the old copies</p>
+        <p class="brand-sub">Review image links, collect images beside notes, then clean up verified leftovers</p>
       </div>
     </div>
     <div class="vault-control">
@@ -94,17 +91,18 @@
           <button id="orgRescan" class="btn btn-ghost">Scan again</button>
         </div>
 
-        <div class="stat-grid cols-4">
+        <div class="stat-grid cols-5">
           <div class="stat-card tone-amber"><div class="num" id="orgStatCopy">0</div><div class="label">Images to copy</div></div>
           <div class="stat-card tone-teal"><div class="num" id="orgStatPlace">0</div><div class="label">Already in place</div></div>
-          <div class="stat-card tone-accent"><div class="num" id="orgStatRemove">0</div><div class="label">Originals to remove</div></div>
+          <div class="stat-card tone-accent"><div class="num" id="orgStatRemove">0</div><div class="label">Originals to review for removal</div></div>
           <div class="stat-card tone-rust"><div class="num" id="orgStatBroken">0</div><div class="label">Broken links</div></div>
+          <div class="stat-card tone-amber"><div class="num" id="orgStatAmbiguous">0</div><div class="label">Need a file choice</div></div>
         </div>
 
         <div id="orgActionBox" class="action-box">
           <label class="checkbox action-check">
-            <input type="checkbox" id="orgDeleteOriginals" checked>
-            <span><b>Remove original images afterwards.</b> Only originals that were copied, that no note or canvas uses any more, and whose copy is verified identical.</span>
+            <input type="checkbox" id="orgDeleteOriginals">
+            <span><b>Remove eligible originals after verification.</b> Only originals copied by this run are considered. The app rechecks notes and canvases and verifies an identical copy before each removal.</span>
           </label>
           <button id="btnOrganize" class="btn btn-primary btn-large">Organize</button>
         </div>
@@ -115,9 +113,9 @@
         </details>
 
         <div id="orgBrokenBox" class="broken-list" hidden>
-          <h3>Broken references (not touched)</h3>
+          <h3>References needing attention (not touched)</h3>
           <div id="orgBrokenRows"></div>
-          <p class="broken-hint">The image was not found anywhere in the vault. The Repair tool can search for close matches.</p>
+          <p class="broken-hint" id="orgAttentionHint"></p>
         </div>
       </div>
 
@@ -147,6 +145,7 @@
           <div class="stat-card tone-teal"><div class="num" id="orgDoneRemoved">0</div><div class="label">Originals removed</div></div>
           <div class="stat-card tone-neutral"><div class="num" id="orgDoneKept">0</div><div class="label">Originals kept</div></div>
           <div class="stat-card tone-rust"><div class="num" id="orgDoneBroken">0</div><div class="label">Broken (skipped)</div></div>
+          <div class="stat-card tone-amber"><div class="num" id="orgDoneAmbiguous">0</div><div class="label">Ambiguous (skipped)</div></div>
           <div class="stat-card tone-rust"><div class="num" id="orgDoneErrors">0</div><div class="label">Errors</div></div>
         </div>
         <div id="orgDoneErrorBox" class="broken-list" hidden>
@@ -167,8 +166,8 @@
       <details class="options">
         <summary>Options</summary>
         <label class="checkbox">
-          <input type="checkbox" id="skipSystemFolders" checked>
-          <span>Skip .git and .obsidian folders when scanning</span>
+          <input type="checkbox" id="skipSystemFolders" checked disabled>
+          <span>Always skip .git, .obsidian, and organizer backups</span>
         </label>
         <div id="indexSummary" class="index-summary" hidden></div>
       </details>
@@ -179,7 +178,7 @@
       <div class="panel-head">
         <div>
           <h2>Audit</h2>
-          <p class="panel-desc">Read-only. Shows every image reference in every note as clean, needing organizing, broken, or an online link. Nothing is changed.</p>
+          <p class="panel-desc">Read-only scan of supported image embeds. Shows resolved links, missing files, online links, and same-name matches that need your choice.</p>
         </div>
         <button id="btnRunAudit" class="btn btn-primary" disabled>Run audit</button>
       </div>
@@ -196,6 +195,7 @@
         <div class="stat-card tone-teal"><div class="num" id="statClean">0</div><div class="label">Clean</div></div>
         <div class="stat-card tone-amber"><div class="num" id="statNeeds">0</div><div class="label">Needs organizing</div></div>
         <div class="stat-card tone-rust"><div class="num" id="statBroken">0</div><div class="label">Broken</div></div>
+        <div class="stat-card tone-amber"><div class="num" id="statAmbiguous">0</div><div class="label">Need a file choice</div></div>
         <div class="stat-card tone-neutral"><div class="num" id="statOnline">0</div><div class="label">Online</div></div>
       </div>
 
@@ -213,7 +213,7 @@
       <div class="panel-head">
         <div>
           <h2>Repair</h2>
-          <p class="panel-desc">Searches the <strong>entire vault</strong> for any image a note references but can't find at the expected location, and fixes messy path syntax. Markdown files are never destroyed - see the safety notes below.</p>
+          <p class="panel-desc">Finds uniquely named images elsewhere in the vault, reports same-name choices, and fixes messy path syntax. Markdown files are backed up before edits.</p>
         </div>
         <button id="btnScanRepairs" class="btn btn-primary" disabled>Scan for repairs</button>
       </div>
@@ -223,10 +223,12 @@
         <ul>
           <li>Every note is backed up to <code id="repairBackupPath">.vault-organizer-backups/</code> before any change is written.</li>
           <li>A write is <strong>refused outright</strong> if the result would be empty or less than half the original size - a note can never be wiped out by this tool.</li>
-          <li>Deterministic fixes (image found elsewhere in the vault by exact filename, or just a path-syntax cleanup) are pre-ticked, but you can untick any of them before applying.</li>
+          <li>Unique filename matches and path-syntax cleanups are pre-ticked. Same-name choices and fuzzy suggestions need an explicit file selection.</li>
           <li>Fuzzy "possible match" suggestions are <strong>never</strong> applied automatically - you must tick the box and confirm the right candidate yourself.</li>
         </ul>
       </div>
+
+      <div id="repairScanWarning" class="callout warn" hidden></div>
 
       <div id="repairProgress" class="progress" hidden>
         <div class="progress-label" aria-live="polite"><span id="repairProgressText">Scanning…</span><span id="repairProgressPct"></span></div>
@@ -364,8 +366,8 @@
     </div>
   </div>
 
-<script src="core.js?v=20261117.3"></script>
-<script src="features.js?v=20261117.3"></script>
-<script src="organize.js?v=20261117.3"></script>
+<script src="core.js?v=20261216.1"></script>
+<script src="features.js?v=20261216.1"></script>
+<script src="organize.js?v=20261216.1"></script>
 </body>
 </html>

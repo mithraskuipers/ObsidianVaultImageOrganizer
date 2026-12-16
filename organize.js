@@ -91,6 +91,9 @@
 
     var list = S.imageIndex.get(low(ref.fileName));
     if (!list || list.length === 0) return null;
+    // Same-name copies cannot be distinguished safely by proximity alone.
+    // Leave them for Repair, where the user can choose the intended file.
+    if (list.length > 1) return null;
     var best = null, bestHops = Infinity, bestLen = Infinity;
     list.forEach(function (c) {
       var hops = VO.dirHops(md.dirPath, c.dirPath);
@@ -119,9 +122,9 @@
       var mds = VO.state.mdFiles;
       var out = {
         noteCount: mds.length, notes: [], refs: 0, online: 0, ready: 0, relink: 0,
-        copyPairs: 0, removable: 0, broken: []
+        copyPairs: 0, removable: 0, broken: [], ambiguous: [], readErrors: []
       };
-      var pairKeys = new Set(), sources = new Set(), needed = new Set();
+      var pairKeys = new Set(), sources = new Set();
       var i = 0;
 
       function step() {
@@ -134,10 +137,14 @@
             if (ref.isOnline) { out.online++; return; }
             out.refs++;
             var src = locate(ref, md);
-            if (!src) { out.broken.push({ note: md.path, raw: ref.raw }); return; }
+            if (!src) {
+              var sameName = VO.state.imageIndex.get(low(ref.fileName)) || [];
+              if (sameName.length > 1) out.ambiguous.push({ note: md.path, raw: ref.raw, candidates: sameName.map(function (entry) { return entry.path; }) });
+              else out.broken.push({ note: md.path, raw: ref.raw });
+              return;
+            }
             var destPath = attachDirOf(md) + '/' + src.name;
             var newRaw = canonicalRaw(src.name, ref.suffix);
-            needed.add(low(destPath));
             if (isInAttachDir(src, md)) {
               if (ref.raw === newRaw) out.ready++;
               else { out.relink++; items.push({ kind: 'relink', ref: ref, src: src, newRaw: newRaw }); }
@@ -150,6 +157,7 @@
           if (items.length > 0) out.notes.push({ md: md, items: items });
         }).catch(function (e) {
           log('Read error in ' + md.path + ': ' + e.message, 'err');
+          out.readErrors.push({ path: md.path, message: e.message });
         }).then(function () {
           i++;
           if (i % 25 === 0) return tick().then(step);
@@ -159,7 +167,9 @@
 
       return step().then(function () {
         out.copyPairs = pairKeys.size;
-        sources.forEach(function (s) { if (!needed.has(s)) out.removable++; });
+        // Count distinct originals copied and considered for removal. A full
+        // vault verification later decides which of them are actually safe.
+        out.removable = sources.size;
         return out;
       });
     });
@@ -195,13 +205,24 @@
     $('orgStatPlace').textContent = p.ready;
     $('orgStatRemove').textContent = p.removable;
     $('orgStatBroken').textContent = p.broken.length;
+    $('orgStatAmbiguous').textContent = p.ambiguous.length;
 
-    if (p.refs === 0 && p.broken.length === 0) {
+    var incompleteScan = p.readErrors.length > 0 || VO.state.indexWarnings.length > 0;
+    if (p.refs === 0 && p.broken.length === 0 && p.ambiguous.length === 0 && !incompleteScan) {
       $('orgPlanTitle').textContent = 'No image references found';
       $('orgPlanSub').textContent = 'Scanned ' + plural(p.noteCount, 'note', 'notes') + '. None of them embed a local image.';
-    } else if (work === 0) {
+    } else if (p.refs === 0 && p.broken.length === 0 && p.ambiguous.length === 0 && incompleteScan) {
+      $('orgPlanTitle').textContent = 'Scan incomplete';
+      $('orgPlanSub').textContent = 'No supported embeds were found in readable notes. Resolve access issues before relying on this result.';
+    } else if (work === 0 && p.broken.length === 0 && p.ambiguous.length === 0 && !incompleteScan) {
       $('orgPlanTitle').textContent = 'Everything is already organized';
       $('orgPlanSub').textContent = 'Every image in ' + plural(p.noteCount, 'note', 'notes') + ' already sits in an attachments folder next to its note.';
+    } else if (work === 0 && incompleteScan) {
+      $('orgPlanTitle').textContent = 'Scan incomplete';
+      $('orgPlanSub').textContent = 'No safe automatic changes are ready in the readable part of the vault. Resolve access issues and scan again.';
+    } else if (work === 0) {
+      $('orgPlanTitle').textContent = 'Review unresolved references';
+      $('orgPlanSub').textContent = 'No safe copy or relink is ready. Repair the broken links or choose the intended same-name files before organizing.';
     } else {
       $('orgPlanTitle').textContent = 'Ready to organize';
       $('orgPlanSub').textContent = 'Found ' + plural(p.noteCount, 'note', 'notes') + ' with ' + plural(p.refs, 'local image reference', 'local image references') +
@@ -209,6 +230,8 @@
     }
 
     $('orgActionBox').hidden = (work === 0);
+    $('orgDeleteOriginals').disabled = !!(p.readErrors.length || VO.state.indexWarnings.length);
+    if ($('orgDeleteOriginals').disabled) $('orgDeleteOriginals').checked = false;
     $('btnOrganize').textContent = 'Organize ' + plural(work, 'image', 'images');
 
     var changes = $('orgChanges');
@@ -242,13 +265,20 @@
     }
 
     var brokenBox = $('orgBrokenBox');
-    brokenBox.hidden = (p.broken.length === 0);
+    brokenBox.hidden = (p.broken.length === 0 && p.ambiguous.length === 0 && p.readErrors.length === 0 && VO.state.indexWarnings.length === 0);
     var rowsEl = $('orgBrokenRows');
     rowsEl.innerHTML = '';
+    $('orgAttentionHint').textContent = p.ambiguous.length
+      ? 'Same-name files need a choice in Repair. Broken references can also be searched there; unresolved references are not changed.'
+      : 'Broken references can be searched in Repair. Unresolved references are not changed.';
     p.broken.slice(0, 100).forEach(function (b) {
       rowsEl.appendChild(el('div', 'row', escapeHtml(b.note) + '  \u2192  ' + escapeHtml(b.raw)));
     });
-    if (p.broken.length > 100) rowsEl.appendChild(el('div', 'row', '+ ' + (p.broken.length - 100) + ' more'));
+    p.ambiguous.slice(0, 100).forEach(function (b) {
+      rowsEl.appendChild(el('div', 'row', 'Ambiguous — choose in Repair: ' + escapeHtml(b.note) + ' → ' + escapeHtml(b.raw) + ' (' + escapeHtml(b.candidates.join(', ')) + ')'));
+    });
+    if (p.readErrors.length || VO.state.indexWarnings.length) rowsEl.insertBefore(el('div', 'row', 'INCOMPLETE SCAN — ' + p.readErrors.length + ' note(s) unreadable; ' + VO.state.indexWarnings.length + ' folder(s) skipped. Original removal is disabled.'), rowsEl.firstChild);
+    if (p.broken.length > 100 || p.ambiguous.length > 100) rowsEl.appendChild(el('div', 'row', 'Additional issues omitted from this preview.'));
 
     show('orgPlan');
   }
@@ -320,8 +350,14 @@
         chain = chain.then(function () {
           var src = locate(ref, md);
           if (!src) {
-            stats.broken++;
-            log('BROKEN (skipped): ' + ref.fileName + ' in ' + md.path, 'warn');
+            var matches = VO.state.imageIndex.get(low(ref.fileName)) || [];
+            if (matches.length > 1) {
+              stats.ambiguous++;
+              log('AMBIGUOUS (skipped): ' + ref.fileName + ' in ' + md.path, 'warn');
+            } else {
+              stats.broken++;
+              log('BROKEN (skipped): ' + ref.fileName + ' in ' + md.path, 'warn');
+            }
             return;
           }
           var destName = src.name;
@@ -395,7 +431,7 @@
   // vault paths it could mean (relative to the file, and from the vault root).
   function mentionedPaths(text, dirPath, into) {
     var norm = text.replace(/%20/g, ' ').replace(/\\/g, '/');
-    var re = /[^\n\r"'()\[\]<>|#:,*]{1,300}?\.(?:webp|png|jpe?g|gif|svg|bmp|avif)/gi;
+    var re = /[^\n\r"'()\[\]<>|#:,*]{1,300}?\.(?:webp|png|jpe?g|gif|svg|bmp|avif|tiff?|heic|heif|ico)/gi;
     var m;
     while ((m = re.exec(norm))) {
       var s = m[0];
@@ -452,7 +488,7 @@
         }).then(function () { return canvasStep(j + 1); });
       }
       return noteStep().then(function () { return canvasStep(0); }).then(function () {
-        return { resolved: resolved, mentioned: mentioned };
+        return { resolved: resolved, mentioned: mentioned, indexIncomplete: VO.state.indexWarnings.length > 0 };
       });
     });
   }
@@ -487,7 +523,8 @@
         setProgress('org', 'Removing originals: ' + rec.src.path, 80 + ((i + 1) / recs.length) * 20);
         var k = low(rec.src.path);
         var reason = null;
-        if (snap.resolved.has('*unreadable*')) reason = 'a file could not be read, so nothing was removed';
+        if (snap.indexIncomplete) reason = 'a vault folder could not be scanned, so nothing was removed';
+        else if (snap.resolved.has('*unreadable*')) reason = 'a file could not be read, so nothing was removed';
         else if (snap.resolved.has(k)) reason = 'still used by ' + snap.resolved.get(k);
         else if (snap.mentioned.has(k)) reason = 'its path is still mentioned in a note or canvas';
 
@@ -533,7 +570,7 @@
   }
 
   function newStats() {
-    return { notesUpdated: 0, copied: 0, reused: 0, broken: 0, errors: 0, errorDetails: [], removed: 0, kept: 0 };
+    return { notesUpdated: 0, copied: 0, reused: 0, broken: 0, ambiguous: 0, errors: 0, errorDetails: [], removed: 0, kept: 0 };
   }
 
   function runOrganize(removeAfter) {
@@ -547,10 +584,16 @@
     return runCopyPhase(ledger, stats).then(function () {
       return runRemovePhase(ledger, stats, removeAfter);
     }).then(function () {
+      var incomplete = !!(plan && (plan.readErrors.length || VO.state.indexWarnings.length));
+      if (!removeAfter && incomplete) {
+        ledger.forEach(function (r) {
+          if (r.outcome === 'kept' && r.reason === 'removal was turned off') r.reason = 'scan was incomplete; original removal is disabled';
+        });
+      }
       // 'kept' can also be set by the removal-off branch, so count from the ledger
       stats.kept = 0; stats.removed = 0;
       ledger.forEach(function (r) { if (r.outcome === 'removed') stats.removed++; else stats.kept++; });
-      lastRun = { ledger: ledger, stats: stats };
+      lastRun = { ledger: ledger, stats: stats, incomplete: incomplete };
       return writeRunLog(ledger, stats);
     }).then(function () {
       log('Organize complete: ' + stats.copied + ' copied, ' + stats.notesUpdated + ' notes rewritten, ' + stats.removed + ' originals removed, ' + stats.kept + ' kept, ' + stats.errors + ' errors', stats.errors ? 'warn' : 'ok');
@@ -602,11 +645,12 @@
     $('orgDoneRemoved').textContent = st.removed;
     $('orgDoneKept').textContent = st.kept;
     $('orgDoneBroken').textContent = st.broken;
+    $('orgDoneAmbiguous').textContent = st.ambiguous;
     $('orgDoneErrors').textContent = st.errors;
 
-    $('orgBtnRemoveNow').hidden = (pending === 0);
+    $('orgBtnRemoveNow').hidden = (pending === 0 || lastRun.incomplete);
     $('orgBtnRemoveNow').textContent = 'Remove ' + plural(pending, 'original', 'originals') + ' now';
-    $('orgBtnFixBroken').hidden = (st.broken === 0);
+    $('orgBtnFixBroken').hidden = (st.broken === 0 && st.ambiguous === 0);
 
     var errBox = $('orgDoneErrorBox'), errRows = $('orgDoneErrorRows');
     errRows.innerHTML = '';
@@ -667,10 +711,6 @@
     confirmModal('Organize ' + plural(work, 'image', 'images') + '?', body, 'Organize vault').then(function (ok) {
       if (ok) runOrganize(removeAfter);
     });
-  });
-
-  $('skipSystemFolders').addEventListener('change', function () {
-    if (VO.state.rootHandle && !busy) scan();
   });
 
   VO.on('pending', function (handle) {

@@ -22,13 +22,15 @@
   // ===========================================================================
   // Constants
   // ===========================================================================
-  var IMAGE_EXTENSIONS = ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.bmp', '.avif'];
+  var IMAGE_EXTENSIONS = ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.bmp', '.avif', '.tif', '.tiff', '.heic', '.heif', '.ico'];
   var ATTACH_FOLDER = 'attachments';
   var BACKUP_FOLDER = '.vault-organizer-backups';
-  var EXT_PATTERN = 'webp|png|jpe?g|gif|svg|bmp|avif';
+  var EXT_PATTERN = 'webp|png|jpe?g|gif|svg|bmp|avif|tiff?|heic|heif|ico';
   // Wiki embeds: group 1 = path/name, group 2 = optional |size or |alias suffix.
   var REGEX_WIKI = new RegExp('!\\[\\[([^\\]|#]+\\.(?:' + EXT_PATTERN + '))((?:[|#][^\\]]*)?)\\]\\]', 'gi');
-  var REGEX_STANDARD = new RegExp('!\\[[^\\]]*\\]\\(([^)]+\\.(?:' + EXT_PATTERN + '))\\)', 'gi');
+  // Capture URLs and optional quoted Markdown titles without treating the
+  // title text as part of the filename.
+  var REGEX_STANDARD = new RegExp('!\\[([^\\]]*)\\]\\(\\s*(<[^>]+>|[^)]*?\\.(?:' + EXT_PATTERN + '))(?:\\s+(?:"[^"]*"|\'[^\']*\'))?\\s*\\)', 'gi');
 
   // ===========================================================================
   // State
@@ -354,7 +356,7 @@
   // ===========================================================================
   // Recursive walk of the vault, building mdFiles / imageIndex / pathIndex
   // ===========================================================================
-  function walkAsync(dirHandle, dirPath, skipSystem, out) {
+  function walkAsync(dirHandle, dirPath, out) {
     var iterator = dirHandle.entries();
     function step() {
       return iterator.next().then(function (res) {
@@ -363,9 +365,9 @@
         var handle = res.value[1];
         var entryPath = dirPath ? dirPath + '/' + name : name;
         if (handle.kind === 'directory') {
-          if (skipSystem && isSystemFolder(name)) return step();
+          if (isSystemFolder(name)) return step();
           out.dirs.push({ name: name, handle: handle, path: entryPath, parentHandle: dirHandle, parentPath: dirPath });
-          return walkAsync(handle, entryPath, skipSystem, out).then(step);
+          return walkAsync(handle, entryPath, out).then(step);
         } else {
           out.files.push({ name: name, handle: handle, path: entryPath, parentHandle: dirHandle, parentPath: dirPath });
           return step();
@@ -391,9 +393,8 @@
     state.pathIndex = new Map();
     state.allDirs = [];
     state.canvasFiles = [];
-    var skipSystem = $('skipSystemFolders').checked;
     var out = { dirs: [], files: [], errors: [] };
-    return walkAsync(state.rootHandle, '', skipSystem, out).then(function () {
+    return walkAsync(state.rootHandle, '', out).then(function () {
       state.allDirs = out.dirs;
       state.indexWarnings = out.errors;
       out.files.forEach(function (f) {
@@ -455,13 +456,13 @@
     }
     REGEX_STANDARD.lastIndex = 0;
     while ((m = REGEX_STANDARD.exec(content))) {
-      var target = m[1].trim().replace(/^<|>$/g, '');
+      var target = m[2].trim().replace(/^<|>$/g, '');
       var isOnline = /^https?:\/\//i.test(target);
       var skey = perRaw ? 'raw:' + m[0] : 'std:' + target.toLowerCase();
       if (!seen.has(skey)) {
         seen.add(skey);
         var sFileName = target.split('/').pop().split('\\').pop();
-        refs.push({ raw: m[0], isOnline: isOnline, fileName: sFileName, relPath: isOnline ? null : target, isWiki: false, inner: null, suffix: '' });
+        refs.push({ raw: m[0], alt: m[1], isOnline: isOnline, fileName: sFileName, relPath: isOnline ? null : target, isWiki: false, inner: null, suffix: '' });
       }
     }
     return refs;
@@ -472,6 +473,16 @@
   // image filename found anywhere under the vault root), regardless of
   // where the reference's relative path or wiki-link pointed.
   function resolveRef(ref, mdDirPath) {
+    if (ref.isWiki && (ref.inner.indexOf('/') !== -1 || ref.inner.indexOf('\\') !== -1)) {
+      var innerPath = ref.inner.replace(/\\/g, '/');
+      var wikiRelative = normalizeRelative(mdDirPath, innerPath);
+      var wikiExact = findImageByExactPath(wikiRelative) || findImageByExactPath(normalizeRelative('', innerPath));
+      if (wikiExact) return { found: true, sourcePath: wikiExact.path, sourceEntry: wikiExact, isClean: false, strategy: 'wiki path' };
+    }
+    if (ref.isWiki && ref.inner.indexOf('/') === -1 && ref.inner.indexOf('\\') === -1) {
+      var besideNote = findImageByExactPath((mdDirPath ? mdDirPath + '/' : '') + ref.fileName);
+      if (besideNote) return { found: true, sourcePath: besideNote.path, sourceEntry: besideNote, isClean: false, strategy: 'same folder' };
+    }
     var attachPath = (mdDirPath ? mdDirPath + '/' : '') + ATTACH_FOLDER + '/' + ref.fileName;
     var exact = findImageByExactPath(attachPath);
     if (exact) return { found: true, sourcePath: exact.path, sourceEntry: exact, isClean: true, strategy: 'attachments' };
@@ -485,16 +496,14 @@
     var key = ref.fileName.toLowerCase();
     if (state.imageIndex.has(key)) {
       var candidates = state.imageIndex.get(key);
-      var best = null, bestHops = Infinity, bestLen = Infinity;
-      candidates.forEach(function (c) {
-        var hops = dirHops(mdDirPath, c.dirPath);
-        var len = c.path.length;
-        if (hops < bestHops || (hops === bestHops && len < bestLen) ||
-            (hops === bestHops && len === bestLen && (!best || c.path < best.path))) {
-          best = c; bestHops = hops; bestLen = len;
-        }
-      });
-      return { found: true, sourcePath: best.path, sourceEntry: best, isClean: false, strategy: 'found elsewhere in vault' };
+      if (candidates.length > 1) {
+        return { found: false, ambiguous: true, candidates: candidates.slice().sort(function (a, b) {
+          var hopDiff = dirHops(mdDirPath, a.dirPath) - dirHops(mdDirPath, b.dirPath);
+          return hopDiff || a.path.localeCompare(b.path);
+        }), sourcePath: null, sourceEntry: null, isClean: false, strategy: 'ambiguous filename' };
+      }
+      var only = candidates[0];
+      return { found: true, sourcePath: only.path, sourceEntry: only, isClean: false, strategy: 'unique filename in vault' };
     }
     return { found: false, sourcePath: null, sourceEntry: null, isClean: false, strategy: null };
   }
@@ -598,7 +607,7 @@
         // Canvas image nodes store their file path as a JSON string rather
         // than a Markdown embed. Track both the spelling and the resolved
         // physical path so cleanup cannot remove canvas-only images.
-        var re = /["']([^"'\r\n]*\.(?:webp|png|jpe?g|gif|svg|bmp|avif))["']/gi;
+        var re = /["']([^"'\r\n]*\.(?:webp|png|jpe?g|gif|svg|bmp|avif|tiff?|heic|heif|ico))["']/gi;
         var m;
         while ((m = re.exec(content))) {
           var rawPath = m[1].replace(/\\/g, '/');

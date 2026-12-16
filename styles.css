@@ -19,9 +19,9 @@
     --rust-soft:rgba(226,97,79,0.14);
     --neutral:#7c8089;
     --neutral-soft:rgba(124,128,137,0.14);
-    --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-    --display:'Space Grotesk', sans-serif;
-    --body:'Inter', sans-serif;
+    --mono:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --display:system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --body:system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --radius:10px;
   }
   *{ box-sizing:border-box; }
@@ -179,6 +179,7 @@
   }
   .badge-clean{ background:var(--teal-soft); color:var(--teal); }
   .badge-needs{ background:var(--amber-soft); color:var(--amber); }
+  .badge-ambiguous{ background:var(--amber-soft); color:var(--amber); }
   .badge-broken{ background:var(--rust-soft); color:var(--rust); }
   .badge-online{ background:var(--neutral-soft); color:var(--neutral); }
 
@@ -307,6 +308,9 @@
 
   .stat-grid.cols-4{ grid-template-columns:repeat(4, 1fr); }
   @media (max-width:640px){ .stat-grid.cols-4{ grid-template-columns:repeat(2, 1fr); } }
+  .stat-grid.cols-5{ grid-template-columns:repeat(5, 1fr); }
+  @media (max-width:880px){ .stat-grid.cols-5{ grid-template-columns:repeat(3, 1fr); } }
+  @media (max-width:520px){ .stat-grid.cols-5{ grid-template-columns:repeat(2, 1fr); } }
 
   .action-box{
     display:flex; align-items:center; justify-content:space-between; gap:24px; flex-wrap:wrap;

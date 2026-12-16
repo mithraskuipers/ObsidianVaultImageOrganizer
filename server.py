@@ -21,7 +21,9 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     handler = partial(NoCacheHandler, directory=os.path.dirname(os.path.abspath(__file__)))
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
+    # Keep the static app private to this computer. The browser accesses the
+    # vault through its own file picker; other devices do not need this server.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
     print(f"Serving Obsidian Vault Image Organizer on port {port}")
     try:
         server.serve_forever()

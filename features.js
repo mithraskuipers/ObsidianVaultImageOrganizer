@@ -45,9 +45,10 @@
         $('auditIndexWarning').hidden = false;
         $('auditIndexWarning').innerHTML = '<strong>Some folders could not be read.</strong> The results below cover the readable part of the vault. Check the activity log and verify access before making cleanup changes.';
       }
-      var totals = { refs: 0, clean: 0, needs: 0, broken: 0, online: 0 };
+      var totals = { refs: 0, clean: 0, needs: 0, broken: 0, ambiguous: 0, online: 0 };
       var brokenList = [];
       var results = [];
+      var readErrors = [];
       var n = VO.state.mdFiles.length;
       var i = 0;
 
@@ -67,7 +68,10 @@
                 return;
               }
               var r = VO.resolveRef(ref, md.dirPath);
-              if (!r.found) {
+              if (r.ambiguous) {
+                totals.ambiguous++;
+                fileResult.refs.push({ fileName: ref.fileName, status: 'ambiguous', candidates: r.candidates.map(function (c) { return c.path; }) });
+              } else if (!r.found) {
                 totals.broken++;
                 fileResult.refs.push({ fileName: ref.fileName, status: 'broken' });
                 brokenList.push({ path: md.path, raw: ref.raw });
@@ -85,6 +89,7 @@
           return step();
         }).catch(function (e) {
           log('Read error in ' + md.path + ': ' + e.message, 'err');
+          readErrors.push({ path: md.path, message: e.message });
           i++;
           return step();
         });
@@ -92,8 +97,12 @@
 
       return step().then(function () {
         renderAudit(results, totals, brokenList);
-        log('Audit complete - ' + totals.refs + ' refs (' + totals.clean + ' clean, ' + totals.needs + ' need organizing, ' + totals.broken + ' broken, ' + totals.online + ' online)', 'ok');
-        VO.setWorkflowStatus('audit', 'Audit complete. Review the counts, then continue to Repair if needed.');
+        if (readErrors.length || VO.state.indexWarnings.length) {
+          $('auditIndexWarning').hidden = false;
+          $('auditIndexWarning').innerHTML = '<strong>Audit is incomplete.</strong> ' + readErrors.length + ' note(s) could not be read and ' + VO.state.indexWarnings.length + ' folder(s) could not be scanned. Results cover only readable content; resolve access issues and rescan before cleanup.';
+        }
+        log('Audit complete - ' + totals.refs + ' refs (' + totals.clean + ' clean, ' + totals.needs + ' need organizing, ' + totals.broken + ' broken, ' + totals.ambiguous + ' need a file choice, ' + totals.online + ' online)', readErrors.length || VO.state.indexWarnings.length ? 'warn' : 'ok');
+        VO.setWorkflowStatus('audit', readErrors.length || VO.state.indexWarnings.length ? 'Audit incomplete. Resolve access issues and rescan before cleanup.' : 'Audit complete. Review the counts, then continue to Repair if needed.');
       });
     }).catch(function (e) {
       log('Audit failed: ' + e.message, 'err');
@@ -113,7 +122,7 @@
   VO.on('connected', function () { $('btnRunAudit').click(); });
 
   function statusBadge(status) {
-    var map = { clean: 'Clean', needs: 'Needs', broken: 'Broken', online: 'Online' };
+    var map = { clean: 'Clean', needs: 'Needs organizing', broken: 'Broken', ambiguous: 'Choose image', online: 'Online' };
     return '<span class="badge badge-' + status + '">' + map[status] + '</span>';
   }
 
@@ -123,6 +132,7 @@
     $('statClean').textContent = totals.clean;
     $('statNeeds').textContent = totals.needs;
     $('statBroken').textContent = totals.broken;
+    $('statAmbiguous').textContent = totals.ambiguous;
     $('statOnline').textContent = totals.online;
     $('auditStats').hidden = false;
 
@@ -133,7 +143,7 @@
       $('auditEmpty').textContent = 'No image references found in this vault.';
     } else {
       results.forEach(function (fr) {
-        var counts = { clean: 0, needs: 0, broken: 0, online: 0 };
+        var counts = { clean: 0, needs: 0, broken: 0, ambiguous: 0, online: 0 };
         fr.refs.forEach(function (r) { counts[r.status]++; });
         var details = el('details', 'file-group');
         var summary = el('summary', null,
@@ -142,6 +152,7 @@
             (counts.broken ? '<span class="mini" style="color:var(--rust)">' + counts.broken + ' broken</span>' : '') +
             (counts.needs ? '<span class="mini" style="color:var(--amber)">' + counts.needs + ' needs</span>' : '') +
             (counts.clean ? '<span class="mini" style="color:var(--teal)">' + counts.clean + ' clean</span>' : '') +
+            (counts.ambiguous ? '<span class="mini" style="color:var(--amber)">' + counts.ambiguous + ' need a choice</span>' : '') +
           '</span>'
         );
         details.appendChild(summary);
@@ -149,7 +160,8 @@
         fr.refs.forEach(function (r) {
           var row = el('div', 'ref-row');
           row.innerHTML = statusBadge(r.status) + '<span class="fname">' + escapeHtml(r.fileName) + '</span>' +
-            (r.foundAt ? '<span class="found-at">' + escapeHtml(r.foundAt) + '</span>' : '');
+            (r.foundAt ? '<span class="found-at">' + escapeHtml(r.foundAt) + '</span>' : '') +
+            (r.candidates ? '<span class="found-at">Possible files: ' + escapeHtml(r.candidates.join(' · ')) + '</span>' : '');
           rows.appendChild(row);
         });
         details.appendChild(rows);
@@ -188,7 +200,8 @@
       var relTarget = VO.relativize(mdDirPath, r.sourcePath);
       var altMatch = /^!\[([^\]]*)\]/.exec(ref.raw);
       var alt = altMatch ? altMatch[1] : '';
-      return '![' + alt + '](' + relTarget + ')';
+      var titleMatch = /\s+(?:"[^"]*"|'[^']*')\s*\)$/.exec(ref.raw);
+      return '![' + alt + '](' + relTarget + (titleMatch ? titleMatch[0].replace(/\)$/, '') : '') + ')';
     }
   }
 
@@ -198,6 +211,7 @@
     $('repairEmpty').hidden = true;
     $('repairResults').hidden = true;
     $('repairStats').hidden = true;
+    $('repairScanWarning').hidden = true;
     var prog = $('repairProgress');
     prog.hidden = false;
     setProgress('repair', 'Building indexes…', 0);
@@ -206,7 +220,7 @@
       var n = VO.state.mdFiles.length;
       var i = 0;
       var groups = [];
-      var totals = { filesScanned: 0, fixable: 0, suggestions: 0, unmatched: 0 };
+      var totals = { filesScanned: 0, fixable: 0, suggestions: 0, unmatched: 0, readErrors: 0 };
 
       function step() {
         if (i >= n) return Promise.resolve();
@@ -226,9 +240,11 @@
                 totals.fixable++;
               }
             } else {
-              var candidates = VO.findFuzzyCandidates(ref, 3);
+              var candidates = r.ambiguous
+                ? r.candidates.map(function (entry) { return { entry: entry, distance: 0 }; })
+                : VO.findFuzzyCandidates(ref, 3);
               if (candidates.length > 0) {
-                suggestions.push({ ref: ref, candidates: candidates });
+                suggestions.push({ ref: ref, candidates: candidates, exactAmbiguity: !!r.ambiguous });
                 totals.suggestions++;
               } else {
                 totals.unmatched++;
@@ -245,6 +261,7 @@
           return step();
         }).catch(function (e) {
           log('Read error in ' + md.path + ': ' + e.message, 'err');
+          totals.readErrors++;
           i++;
           return step();
         });
@@ -253,6 +270,10 @@
       return step().then(function () {
         repairGroups = groups;
         renderRepairs(totals);
+        if (totals.readErrors || VO.state.indexWarnings.length) {
+          $('repairScanWarning').hidden = false;
+          $('repairScanWarning').textContent = 'Repair scan incomplete: ' + totals.readErrors + ' note(s) unreadable and ' + VO.state.indexWarnings.length + ' folder(s) skipped. Review access and rescan before relying on these results.';
+        }
         log('Repair scan complete - ' + totals.fixable + ' fixable, ' + totals.suggestions + ' possible match(es), ' + totals.unmatched + ' unmatched', 'ok');
         VO.setWorkflowStatus('repair', 'Repair scan complete. Review every proposed change before applying it.');
       });
@@ -305,12 +326,12 @@
       grp.suggestions.forEach(function (sg, si) {
         var row = el('div', 'repair-row');
         var candHtml = sg.candidates.map(function (c, ci) {
-          return '<label class="rcandidate"><input type="radio" name="sugg-' + gi + '-' + si + '" class="sugg-radio" data-g="' + gi + '" data-s="' + si + '" data-c="' + ci + '"' + (ci === 0 ? ' checked' : '') + '> ' +
-            escapeHtml(c.entry.path) + ' <span style="opacity:.7">(similarity check: ' + c.distance + ' edit' + (c.distance === 1 ? '' : 's') + ')</span></label>';
+          return '<label class="rcandidate"><input type="radio" name="sugg-' + gi + '-' + si + '" class="sugg-radio" data-g="' + gi + '" data-s="' + si + '" data-c="' + ci + '"> ' +
+            escapeHtml(c.entry.path) + ' <span style="opacity:.7">' + (sg.exactAmbiguity ? '(same filename)' : '(similarity: ' + c.distance + ' edit' + (c.distance === 1 ? '' : 's') + ')') + '</span></label>';
         }).join('');
         row.innerHTML =
           '<input type="checkbox" class="sugg-apply" data-g="' + gi + '" data-s="' + si + '">' +
-          '<div class="rtext"><span class="badge badge-suggest">Possible match</span> <span class="rfrom">' + escapeHtml(sg.ref.raw) + '</span>' +
+          '<div class="rtext"><span class="badge badge-suggest">' + (sg.exactAmbiguity ? 'Choose the exact file' : 'Possible match') + '</span> <span class="rfrom">' + escapeHtml(sg.ref.raw) + '</span>' +
           '<div class="rcandidates">' + candHtml + '</div>' +
           '<div class="rnote">Not applied automatically - tick the box and confirm the right candidate, then apply.</div></div>';
         rows.appendChild(row);
@@ -341,13 +362,15 @@
         var apply = document.querySelector('.sugg-apply[data-g="' + gi + '"][data-s="' + si + '"]');
         if (apply && apply.checked) {
           var radio = document.querySelector('.sugg-radio[data-g="' + gi + '"][data-s="' + si + '"]:checked');
-          var ci = radio ? Number(radio.dataset.c) : 0;
+          if (!radio) { log('Skipped suggestion without an explicitly chosen file: ' + sg.ref.raw, 'warn'); return; }
+          var ci = Number(radio.dataset.c);
           var chosen = sg.candidates[ci];
           var altMatch = /^!\[([^\]]*)\]/.exec(sg.ref.raw);
           var alt = altMatch ? altMatch[1] : '';
+          var titleMatch = !sg.ref.isWiki && /\s+(?:"[^"]*"|'[^']*')\s*\)$/.exec(sg.ref.raw);
           var newRaw = sg.ref.isWiki
             ? '![[' + chosen.entry.path + (sg.ref.suffix || '') + ']]'
-            : '![' + alt + '](' + VO.relativize(grp.dirPath, chosen.entry.path) + ')';
+            : '![' + alt + '](' + VO.relativize(grp.dirPath, chosen.entry.path) + (titleMatch ? titleMatch[0].replace(/\)$/, '') : '') + ')';
           replacements.push({ oldRaw: sg.ref.raw, newRaw: newRaw });
         }
       });
@@ -410,6 +433,7 @@
     $('orphansProgressText').textContent = 'Building indexes…';
 
     VO.buildIndexes().then(function () {
+      if (VO.state.indexWarnings.length) throw new Error('cleanup stopped: one or more vault folders could not be scanned; fix access and rescan first');
       $('orphansProgressText').textContent = 'Reading references from notes…';
       return VO.buildReferenceSets();
     }).then(function (sets) {
@@ -430,6 +454,8 @@
       return renderOrphans();
     }).catch(function (e) {
       log('Orphan scan failed: ' + e.message, 'err');
+      $('orphansEmpty').hidden = false;
+      $('orphansEmpty').textContent = 'Scan stopped: ' + e.message;
     }).then(function () {
       $('orphansProgress').hidden = true;
       btn.disabled = false;
@@ -493,31 +519,38 @@
       'Delete permanently'
     ).then(function (ok) {
       if (!ok) return;
-      return VO.buildReferenceSets().then(function (sets) {
+      return VO.buildIndexes().then(function () {
+        if (VO.state.indexWarnings.length) throw new Error('one or more vault folders could not be scanned');
+        return VO.buildReferenceSets();
+      }).then(function (sets) {
+        if (VO.state.indexWarnings.length) { log('Skipped deletion: one or more vault folders could not be scanned.', 'warn'); return; }
         if (sets.unreadable) {
           log('Skipped deletion: one or more notes or canvases could not be read.', 'warn');
           return;
         }
         var toDelete = [];
         selected.forEach(function (r) {
+          var current = VO.findImageByExactPath(r.entry.path);
+          if (!current) { log('Skipped delete (file changed or disappeared since review): ' + r.entry.path, 'warn'); return; }
           var stillReferenced = sets.referencedNames.has(r.entry.name.toLowerCase()) || sets.referencedPaths.has(r.entry.path.toLowerCase());
           if (stillReferenced) {
             log('Skipped delete (now referenced): ' + r.entry.path, 'warn');
           } else {
-            toDelete.push(r);
+            toDelete.push({ entry: current, row: r });
           }
         });
         return Promise.all(toDelete.map(function (r) {
           return VO.safeDeleteImageFile(r.entry).then(function () {
+            r.deleted = true;
             log('Deleted: ' + r.entry.path, 'ok');
           }).catch(function (e) {
             log('Delete error for ' + r.entry.path + ': ' + e.message, 'err');
           });
         })).then(function () {
-          orphanRows = orphanRows.filter(function (r) { return toDelete.indexOf(r) === -1; });
+          orphanRows = orphanRows.filter(function (r) { return !toDelete.some(function (item) { return item.deleted && item.row === r; }); });
           renderOrphans();
         });
-      });
+      }).catch(function (e) { log('Skipped deletion: ' + e.message, 'warn'); });
     });
   });
 
@@ -525,6 +558,14 @@
   // CLEANUP: DUPLICATES
   // ===========================================================================
   var dupGroups = []; // {canonical, redundant: []}
+
+  function hashImage(handle) {
+    return handle.getFile().then(function (file) { return file.arrayBuffer(); }).then(function (buf) {
+      return crypto.subtle.digest('SHA-256', buf);
+    }).then(function (digest) {
+      return Array.prototype.map.call(new Uint8Array(digest), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    });
+  }
 
   $('btnScanDuplicates').addEventListener('click', function () {
     var btn = $('btnScanDuplicates');
@@ -536,25 +577,18 @@
     setProgress('duplicates', 'Building indexes…', 0);
 
     VO.buildIndexes().then(function () {
+      if (VO.state.indexWarnings.length) throw new Error('cleanup stopped: one or more vault folders could not be scanned; fix access and rescan first');
       var all = [];
       VO.state.imageIndex.forEach(function (arr) { all = all.concat(arr); });
       var hashMap = new Map();
       var n = all.length;
       var i = 0;
 
-      function hashFile(handle) {
-        return handle.getFile().then(function (file) { return file.arrayBuffer(); }).then(function (buf) {
-          return crypto.subtle.digest('SHA-256', buf);
-        }).then(function (digest) {
-          return Array.prototype.map.call(new Uint8Array(digest), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-        });
-      }
-
       function step() {
         if (i >= n) return Promise.resolve();
         var entry = all[i];
         setProgress('duplicates', 'Hashing ' + (i + 1) + ' / ' + n, ((i + 1) / Math.max(n, 1)) * 100);
-        return hashFile(entry.handle).then(function (hash) {
+        return hashImage(entry.handle).then(function (hash) {
           if (!hashMap.has(hash)) hashMap.set(hash, []);
           hashMap.get(hash).push(entry);
           i++;
@@ -583,6 +617,8 @@
       });
     }).catch(function (e) {
       log('Duplicate scan failed: ' + e.message, 'err');
+      $('duplicatesEmpty').hidden = false;
+      $('duplicatesEmpty').textContent = 'Scan stopped: ' + e.message;
     }).then(function () {
       prog.hidden = true;
       btn.disabled = false;
@@ -637,41 +673,55 @@
       'Delete permanently'
     ).then(function (ok) {
       if (!ok) return;
-      return VO.buildReferenceSets().then(function (sets) {
+      return VO.buildIndexes().then(function () {
+        if (VO.state.indexWarnings.length) throw new Error('one or more vault folders could not be scanned');
+        return VO.buildReferenceSets();
+      }).then(function (sets) {
+        if (VO.state.indexWarnings.length) { log('Skipped deletion: one or more vault folders could not be scanned.', 'warn'); return; }
         if (sets.unreadable) {
           log('Skipped deletion: one or more notes or canvases could not be read.', 'warn');
           return;
         }
-        var toDelete = [];
-        selected.forEach(function (s) {
-          // Duplicates share content (and often a filename) with the
-          // canonical copy being kept, so a name-based "is this filename
-          // referenced anywhere" check is always true and would block
-          // every deletion. What actually matters is whether some
-          // reference resolves specifically to *this* redundant path.
-          var stillReferenced = sets.resolvedPaths.has(s.entry.path.toLowerCase());
-          if (stillReferenced) {
-            log('Skipped delete (still resolves to this file): ' + s.entry.path, 'warn');
-          } else {
-            toDelete.push(s);
+        return Promise.all(selected.map(function (s) {
+          var current = VO.findImageByExactPath(s.entry.path);
+          var canonical = VO.findImageByExactPath(dupGroups[s.g].canonical.path);
+          if (!current || !canonical) {
+            log('Skipped delete (file changed or disappeared since review): ' + s.entry.path, 'warn');
+            return null;
           }
-        });
-        return Promise.all(toDelete.map(function (s) {
-          return VO.safeDeleteImageFile(s.entry).then(function () {
-            log('Deleted: ' + s.entry.path, 'ok');
-          }).catch(function (e) {
-            log('Delete error for ' + s.entry.path + ': ' + e.message, 'err');
+          // Revalidate both the content match and references against the fresh
+          // index after the confirmation dialog, before removing this path.
+          return Promise.all([hashImage(current.handle), hashImage(canonical.handle)]).then(function (hashes) {
+            if (hashes[0] !== hashes[1]) {
+              log('Skipped delete (no longer identical to the kept copy): ' + s.entry.path, 'warn');
+              return null;
+            }
+            if (sets.resolvedPaths.has(current.path.toLowerCase())) {
+              log('Skipped delete (still resolves to this file): ' + current.path, 'warn');
+              return null;
+            }
+            return { g: s.g, r: s.r, entry: current };
           });
-        })).then(function () {
+        })).then(function (checks) {
+          var toDelete = checks.filter(Boolean), deleted = [];
+          return Promise.all(toDelete.map(function (s) {
+            return VO.safeDeleteImageFile(s.entry).then(function () {
+              deleted.push(s);
+              log('Deleted: ' + s.entry.path, 'ok');
+            }).catch(function (e) {
+              log('Delete error for ' + s.entry.path + ': ' + e.message, 'err');
+            });
+          })).then(function () {
           var removedKeys = {};
-          toDelete.forEach(function (s) { removedKeys[s.g + ':' + s.r] = true; });
+          deleted.forEach(function (s) { removedKeys[s.g + ':' + s.r] = true; });
           dupGroups.forEach(function (grp, gi) {
             grp.redundant = grp.redundant.filter(function (_, ri) { return !removedKeys[gi + ':' + ri]; });
           });
           dupGroups = dupGroups.filter(function (grp) { return grp.redundant.length > 0; });
           renderDuplicates();
+          });
         });
-      });
+      }).catch(function (e) { log('Skipped deletion: ' + e.message, 'warn'); });
     });
   });
 
@@ -692,6 +742,7 @@
     $('emptyFoldersProgressText').textContent = 'Building indexes…';
 
     VO.buildIndexes().then(function () {
+      if (VO.state.indexWarnings.length) throw new Error('cleanup stopped: one or more vault folders could not be scanned; fix access and rescan first');
       $('emptyFoldersProgressText').textContent = 'Checking folder contents…';
       // Deepest-first so a parent can see whether its children are empty.
       var dirs = VO.state.allDirs.slice().sort(function (a, b) { return b.path.split('/').length - a.path.split('/').length; });
@@ -729,6 +780,8 @@
       });
     }).catch(function (e) {
       log('Empty folder scan failed: ' + e.message, 'err');
+      $('emptyFoldersEmpty').hidden = false;
+      $('emptyFoldersEmpty').textContent = 'Scan stopped: ' + e.message;
     }).then(function () {
       $('emptyFoldersProgress').hidden = true;
       btn.disabled = false;
@@ -762,6 +815,12 @@
   $('emptyFoldersSelectNone').addEventListener('click', function () {
     document.querySelectorAll('.folder-check').forEach(function (cb) { cb.checked = false; });
   });
+
+  function isCurrentlyEmpty(dirHandle) {
+    var iterator = dirHandle.entries();
+    return iterator.next().then(function (res) { return res.done; });
+  }
+
   $('btnDeleteEmptyFolders').addEventListener('click', function () {
     var selected = [];
     document.querySelectorAll('.folder-check:checked').forEach(function (cb) {
@@ -778,18 +837,22 @@
     ).then(function (ok) {
       if (!ok) return;
       var chain = Promise.resolve();
+      var removedPaths = new Set();
       selected.forEach(function (d) {
         chain = chain.then(function () {
-          return d.parentHandle.removeEntry(d.name, { recursive: false }).then(function () {
-            log('Removed empty folder: ' + d.path, 'ok');
+          return isCurrentlyEmpty(d.handle).then(function (empty) {
+            if (!empty) { log('Skipped folder (it now contains files or folders): ' + d.path, 'warn'); return; }
+            return d.parentHandle.removeEntry(d.name, { recursive: false }).then(function () {
+              removedPaths.add(d.path);
+              log('Removed empty folder: ' + d.path, 'ok');
+            });
           }).catch(function (e) {
             log('Could not remove ' + d.path + ': ' + e.message, 'err');
           });
         });
       });
       chain.then(function () {
-        var removed = new Set(selected.map(function (d) { return d.path; }));
-        emptyFolderRows = emptyFolderRows.filter(function (d) { return !removed.has(d.path); });
+        emptyFolderRows = emptyFolderRows.filter(function (d) { return !removedPaths.has(d.path); });
         renderEmptyFolders();
       });
     });

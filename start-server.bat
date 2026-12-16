@@ -42,18 +42,6 @@ if not errorlevel 1 (
 )
 
 REM ------------------------------------------------------------------
-REM Detect this machine's LAN IPv4 address (for the network URL)
-REM ------------------------------------------------------------------
-set "LOCALIP="
-for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4 Address"') do (
-    if not defined LOCALIP (
-        set "IPCANDIDATE=%%a"
-        set "IPCANDIDATE=!IPCANDIDATE: =!"
-        set "LOCALIP=!IPCANDIDATE!"
-    )
-)
-if not defined LOCALIP set "LOCALIP=127.0.0.1"
-
 echo.
 echo ============================================================
 echo   Obsidian Vault Image Organizer
@@ -61,10 +49,6 @@ echo ============================================================
 echo   Starting local web server on port %PORT% ...
 echo.
 echo   On this PC:      http://localhost:%PORT%/
-echo   On your network: http://%LOCALIP%:%PORT%/
-echo.
-echo   (Full vault-picker support only works on "localhost" -
-echo    the network link is fine for viewing from other devices.)
 echo ============================================================
 echo.
 
