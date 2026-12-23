@@ -3,11 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f5f7">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>Obsidian Vault Image Organizer</title>
-<link rel="stylesheet" href="styles.css?v=20261216.1">
+<link rel="stylesheet" href="styles.css?v=20261223.2">
 </head>
 <body>
 
@@ -17,33 +19,42 @@
   </div>
   <div id="iframeBanner" class="banner banner-warn" hidden>
     This page is running inside an embedded frame, which blocks folder access for security reasons.
-    Open the downloaded <code>.html</code> file directly in your browser (double-click it, or drag it into a browser window) to use the vault picker.
+    Open this app in its own browser tab at <code>http://localhost</code>. Folder access is unavailable in embedded previews.
   </div>
 
+  <div class="app-window">
   <header class="topbar">
+    <div class="window-controls" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <div>
         <h1>Obsidian Vault Image Organizer</h1>
-        <p class="brand-sub">Review image links, collect images beside notes, then clean up verified leftovers</p>
+        <p class="brand-sub">Review image links, organize files beside notes, and clean up with confidence</p>
       </div>
     </div>
+    <label class="quick-search" aria-label="Search current results"><span aria-hidden="true">⌕</span><input id="quickSearch" type="search" placeholder="Search this view" autocomplete="off"><kbd>⌘ K</kbd></label>
     <div class="vault-control">
       <div id="vaultPill" class="vault-pill vault-pill-empty">
         <span class="dot"></span>
         <span id="vaultLabel">No vault selected</span>
       </div>
       <button id="btnReconnect" class="btn btn-ghost" hidden>Reconnect</button>
-      <button id="btnSelectVault" class="btn btn-primary">Select vault…</button>
+      <button id="btnSelectVault" class="btn btn-primary">Choose vault</button>
     </div>
   </header>
 
-  <nav class="steps" id="steps" aria-label="Workflow steps">
-    <button class="step active" data-step="audit" aria-current="step"><span class="step-num">1</span><span class="step-label">Audit<small>Understand</small></span></button>
-    <button class="step" data-step="repair"><span class="step-num">2</span><span class="step-label">Repair<small>Relink</small></span></button>
-    <button class="step" data-step="organize"><span class="step-num">3</span><span class="step-label">Organize<small>Consolidate</small></span></button>
-    <button class="step" data-step="cleanup"><span class="step-num">4</span><span class="step-label">Cleanup<small>Remove leftovers</small></span></button>
-  </nav>
+  <div class="app-shell">
+  <aside class="app-sidebar">
+    <p class="sidebar-heading">WORKSPACE</p>
+    <nav class="steps" id="steps" aria-label="Workflow steps">
+      <button class="step active" data-step="audit" aria-current="step"><span class="step-num">1</span><span class="step-label">Audit<small>Review links and files</small></span></button>
+      <button class="step" data-step="repair"><span class="step-num">2</span><span class="step-label">Repair<small>Reconnect missing images</small></span></button>
+      <button class="step" data-step="organize"><span class="step-num">3</span><span class="step-label">Organize<small>Place images by notes</small></span></button>
+      <button class="step" data-step="cleanup"><span class="step-num">4</span><span class="step-label">Cleanup<small>Review unused files</small></span></button>
+    </nav>
+    <div class="sidebar-bottom"><span class="privacy-icon">●</span><span>Private by design<small>Your vault stays on this device.</small></span></div>
+  </aside>
+  <div class="main-column">
 
   <div class="workflow-status" id="workflowStatus" role="status" aria-live="polite">
     <span class="workflow-status-mark" aria-hidden="true"></span>
@@ -62,7 +73,7 @@
 
       <div id="orgConnect" class="hero">
         <h2>Collect every note's images next to the note</h2>
-        <p class="hero-lead">Choose your vault folder. The tool finds every note and the images it embeds, copies those images into an <code>attachments</code> folder beside each note, and then removes the old copies that nothing needs any more.</p>
+      <p class="hero-lead">Choose your vault folder. The tool finds supported image embeds, copies resolved images into an <code>attachments</code> folder beside each note, and backs up notes before changing links. Originals stay unless you choose to remove them after verification.</p>
         <div class="hero-actions">
           <button id="orgBtnSelect" class="btn btn-primary btn-large">Select vault folder</button>
           <button id="orgBtnReconnect" class="btn btn-ghost btn-large" hidden></button>
@@ -77,8 +88,8 @@
 
       <div id="orgScanning" hidden>
         <div class="progress">
-        <div class="progress-label" aria-live="polite"><span id="orgScanProgressText">Reading your vault...</span><span id="orgScanProgressPct"></span></div>
-          <div class="progress-track"><div class="progress-fill" id="orgScanProgressFill"></div></div>
+        <div class="progress-label" aria-live="off"><span id="orgScanProgressText">Reading your vault...</span><span id="orgScanProgressPct"></span></div>
+          <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" id="orgScanProgressFill"></div></div>
         </div>
       </div>
 
@@ -122,8 +133,8 @@
       <div id="orgRunning" hidden>
         <div class="panel-head"><div><h2>Organizing</h2><p class="panel-desc">Keep this tab open until it finishes.</p></div></div>
         <div class="progress">
-        <div class="progress-label" aria-live="polite"><span id="orgProgressText">Starting...</span><span id="orgProgressPct"></span></div>
-          <div class="progress-track"><div class="progress-fill" id="orgProgressFill"></div></div>
+        <div class="progress-label" aria-live="off"><span id="orgProgressText">Starting...</span><span id="orgProgressPct"></span></div>
+          <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" id="orgProgressFill"></div></div>
         </div>
       </div>
 
@@ -183,9 +194,44 @@
         <button id="btnRunAudit" class="btn btn-primary" disabled>Run audit</button>
       </div>
 
+      <section id="welcomeGuide" class="welcome-guide" aria-labelledby="welcomeTitle">
+        <div class="welcome-intro">
+          <div>
+            <span class="eyebrow">A SIMPLE FOUR-STEP WORKFLOW</span>
+            <h2 id="welcomeTitle">Get your image links in order.</h2>
+            <p>Start with a read-only scan. Nothing in your vault changes until you choose an action.</p>
+          </div>
+          <button id="welcomeSelectVault" class="btn btn-primary btn-large">Choose a vault</button>
+        </div>
+        <p class="drop-hint">You can also drop a vault folder anywhere in this window.</p>
+        <div class="guide-grid">
+          <button class="guide-card" data-goto="audit">
+            <span class="guide-art art-audit" aria-hidden="true"><span class="art-note"><i></i><i></i><i></i></span><span class="art-check">✓</span></span>
+            <span class="guide-card-copy"><b>Audit</b><small>See which links work and which need attention.</small></span>
+            <span class="guide-more">›</span>
+          </button>
+          <button class="guide-card" data-goto="repair">
+            <span class="guide-art art-repair" aria-hidden="true"><span class="art-missing">image.png</span><span class="art-arrow">→</span><span class="art-match">image.png</span></span>
+            <span class="guide-card-copy"><b>Repair</b><small>Choose the right file for missing or ambiguous links.</small></span>
+            <span class="guide-more">›</span>
+          </button>
+          <button class="guide-card" data-goto="organize">
+            <span class="guide-art art-organize" aria-hidden="true"><span class="art-file">photo.jpg</span><span class="art-arrow">→</span><span class="art-folder">attachments<br><i>photo.jpg</i></span></span>
+            <span class="guide-card-copy"><b>Organize</b><small>Copy images beside notes and update their links.</small></span>
+            <span class="guide-more">›</span>
+          </button>
+          <button class="guide-card" data-goto="cleanup">
+            <span class="guide-art art-cleanup" aria-hidden="true"><span class="art-copy">photo.jpg</span><span class="art-copy faded">photo.jpg</span><span class="art-trash">⌫</span></span>
+            <span class="guide-card-copy"><b>Cleanup</b><small>Review orphans, identical images, and empty folders.</small></span>
+            <span class="guide-more">›</span>
+          </button>
+        </div>
+        <p class="welcome-privacy">Your vault stays on this computer. The scan is read-only.</p>
+      </section>
+
       <div id="auditProgress" class="progress" hidden>
-        <div class="progress-label" aria-live="polite"><span id="auditProgressText">Scanning…</span><span id="auditProgressPct"></span></div>
-        <div class="progress-track"><div class="progress-fill" id="auditProgressFill"></div></div>
+        <div class="progress-label" aria-live="off"><span id="auditProgressText">Scanning…</span><span id="auditProgressPct"></span></div>
+        <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" id="auditProgressFill"></div></div>
       </div>
       <div id="auditIndexWarning" class="callout warn" hidden></div>
 
@@ -199,7 +245,7 @@
         <div class="stat-card tone-neutral"><div class="num" id="statOnline">0</div><div class="label">Online</div></div>
       </div>
 
-      <div id="auditEmpty" class="empty-state">Select your vault and the audit runs automatically.<br><button id="auditSelect" class="btn btn-primary" style="margin-top:14px">Select vault folder</button></div>
+      <div id="auditEmpty" class="empty-state" hidden>Select your vault and the audit runs automatically.<br><button id="auditSelect" class="btn btn-primary" style="margin-top:14px">Select vault folder</button></div>
       <div id="auditResults" class="file-list"></div>
       <div id="auditBroken" class="broken-list" hidden>
         <h3>Broken references</h3>
@@ -231,11 +277,11 @@
       <div id="repairScanWarning" class="callout warn" hidden></div>
 
       <div id="repairProgress" class="progress" hidden>
-        <div class="progress-label" aria-live="polite"><span id="repairProgressText">Scanning…</span><span id="repairProgressPct"></span></div>
-        <div class="progress-track"><div class="progress-fill" id="repairProgressFill"></div></div>
+        <div class="progress-label" aria-live="off"><span id="repairProgressText">Scanning…</span><span id="repairProgressPct"></span></div>
+        <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" id="repairProgressFill"></div></div>
       </div>
 
-      <div id="repairStats" class="stat-grid" hidden style="grid-template-columns:repeat(4, 1fr)">
+      <div id="repairStats" class="stat-grid cols-4" hidden>
         <div class="stat-card"><div class="num" id="repairStatFiles">0</div><div class="label">Notes scanned</div></div>
         <div class="stat-card tone-teal"><div class="num" id="repairStatFixable">0</div><div class="label">Fixable</div></div>
         <div class="stat-card tone-amber"><div class="num" id="repairStatSuggestions">0</div><div class="label">Possible matches</div></div>
@@ -278,7 +324,7 @@
         </div>
         <div id="orphansProgress" class="progress" hidden>
           <div class="progress-label"><span id="orphansProgressText">Scanning…</span><span></span></div>
-          <div class="progress-track"><div class="progress-fill indeterminate"></div></div>
+          <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill indeterminate"></div></div>
         </div>
         <div id="orphansEmpty" class="empty-state">Run a scan to find unreferenced images.</div>
         <div id="orphansResults" hidden>
@@ -291,7 +337,7 @@
             </div>
           </div>
           <table class="data-table">
-            <thead><tr><th style="width:30px"></th><th>Path</th><th style="width:90px">Size</th><th style="width:120px">Copies</th></tr></thead>
+            <thead><tr><th style="width:30px"></th><th>Path</th><th style="width:90px">Size</th><th style="width:190px">Same-name files</th></tr></thead>
             <tbody id="orphansTbody"></tbody>
           </table>
         </div>
@@ -307,7 +353,7 @@
         </div>
         <div id="duplicatesProgress" class="progress" hidden>
           <div class="progress-label"><span id="duplicatesProgressText">Hashing files…</span><span id="duplicatesProgressPct"></span></div>
-          <div class="progress-track"><div class="progress-fill" id="duplicatesProgressFill"></div></div>
+          <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" id="duplicatesProgressFill"></div></div>
         </div>
         <div id="duplicatesEmpty" class="empty-state">Run a scan to find duplicate image content.</div>
         <div id="duplicatesResults" hidden>
@@ -330,7 +376,7 @@
         </div>
         <div id="emptyFoldersProgress" class="progress" hidden>
           <div class="progress-label"><span id="emptyFoldersProgressText">Scanning…</span><span></span></div>
-          <div class="progress-track"><div class="progress-fill indeterminate"></div></div>
+          <div class="progress-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill indeterminate"></div></div>
         </div>
         <div id="emptyFoldersEmpty" class="empty-state">Run a scan to find empty folders.</div>
         <div id="emptyFoldersResults" hidden>
@@ -349,9 +395,12 @@
     </section>
 
   </main>
+  </div>
+  </div>
+  </div>
 
   <div class="log-drawer" id="logDrawer">
-    <button class="log-toggle" id="logToggle">▸ Activity log <span id="logCount">0</span></button>
+    <button class="log-toggle" id="logToggle">Show activity log <span id="logCount">0</span></button>
     <div class="log-body" id="logBody"></div>
   </div>
 
@@ -366,8 +415,8 @@
     </div>
   </div>
 
-<script src="core.js?v=20261216.1"></script>
-<script src="features.js?v=20261216.1"></script>
-<script src="organize.js?v=20261216.1"></script>
+<script src="core.js?v=20261223.2"></script>
+<script src="features.js?v=20261223.2"></script>
+<script src="organize.js?v=20261223.2"></script>
 </body>
 </html>

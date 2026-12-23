@@ -5,7 +5,7 @@
  *
  *   1. Scan      - finds every .md note and every image it embeds, and plans
  *                  what would change. Read-only, runs automatically.
- *   2. Copy      - for every note, copies each referenced image into an
+  *   2. Copy      - for every note, copies each resolved image into an
  *                  attachments/ folder next to that note and rewrites the
  *                  reference. Every copy is recorded in a ledger.
  *   3. Verify    - re-reads the whole vault from disk.
@@ -66,8 +66,8 @@
 
   // ===========================================================================
   // Locating the image a reference points at.
-  // Explicit paths win, then the note's own attachments/ folder, then the
-  // closest same-named image anywhere in the vault.
+  // Explicit paths win, then the note's own attachments/ folder, then a
+  // unique same-named image anywhere in the vault.
   // ===========================================================================
   function locate(ref, md) {
     var S = VO.state;
@@ -181,6 +181,7 @@
     if (!$('auditProgress').hidden) {   // step 1 is still indexing; wait for it
       return new Promise(function (r) { setTimeout(r, 400); }).then(scan);
     }
+    if (!VO.beginOperation()) return Promise.resolve();
     busy = true;
     show('orgScanning');
     setProgress('orgScan', 'Reading your vault...', 0);
@@ -192,7 +193,7 @@
     }).catch(function (e) {
       log('Scan failed: ' + e.message, 'err');
       show('orgConnect');
-    }).then(function () { busy = false; });
+    }).then(function () { busy = false; VO.endOperation(); });
   }
 
   // ===========================================================================
@@ -287,10 +288,7 @@
   // ORGANIZE: copy phase
   // ===========================================================================
   function registerNewImage(entry) {
-    VO.state.pathIndex.set(low(entry.path), entry);
-    var key = low(entry.name);
-    if (!VO.state.imageIndex.has(key)) VO.state.imageIndex.set(key, []);
-    VO.state.imageIndex.get(key).push(entry);
+    VO.registerImageEntry(entry);
   }
 
   // Puts a copy of src into attachHandle. Reuses an existing file if it is
@@ -575,6 +573,7 @@
 
   function runOrganize(removeAfter) {
     if (busy) return;
+    if (!VO.beginOperation()) return;
     busy = true;
     show('orgRunning');
     setProgress('org', 'Starting...', 0);
@@ -603,11 +602,12 @@
       log('Organize failed: ' + e.message, 'err');
       lastRun = { ledger: ledger, stats: stats };
       renderDone();
-    }).then(function () { busy = false; });
+    }).then(function () { busy = false; VO.endOperation(); });
   }
 
   function removePending() {
     if (busy || !lastRun) return;
+    if (!VO.beginOperation()) return;
     busy = true;
     show('orgRunning');
     setProgress('org', 'Starting...', 80);
@@ -622,7 +622,7 @@
     }).catch(function (e) {
       log('Removal failed: ' + e.message, 'err');
       renderDone();
-    }).then(function () { busy = false; });
+    }).then(function () { busy = false; VO.endOperation(); });
   }
 
   // ===========================================================================

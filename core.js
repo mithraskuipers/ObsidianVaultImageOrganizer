@@ -41,10 +41,30 @@
     mdFiles: [],            // {path, name, handle, dirPath, dirHandle}
     canvasFiles: [],        // .canvas files (can embed images by path)
     imageIndex: new Map(),  // lowercase filename -> [entry]
-    pathIndex: new Map(),   // lowercase full path -> entry
+    pathIndex: new Map(),   // lowercase full path -> first entry
+    exactPathIndex: new Map(), // exact path spelling -> entry
+    pathCollisions: new Map(), // lowercase paths with case-only collisions
     allDirs: [],             // {name, handle, path, parentHandle, parentPath}
     indexWarnings: []        // folders that could not be enumerated
   };
+  var activeOperationCount = 0;
+  var operationButtonIds = ['btnRunAudit', 'btnScanRepairs', 'btnScanOrphans', 'btnScanDuplicates', 'btnScanEmptyFolders', 'btnApplyRepairs', 'btnDeleteOrphans', 'btnDeleteDuplicates', 'btnDeleteEmptyFolders', 'btnOrganize', 'orgRescan', 'orgBtnAgain', 'orgBtnRemoveNow'];
+  function beginOperation() {
+    if (activeOperationCount) return false;
+    activeOperationCount++;
+    operationButtonIds.forEach(function (id) { var b = $(id); if (b) b.disabled = true; });
+    if (btnSelectVault) btnSelectVault.disabled = true;
+    if (btnReconnect) btnReconnect.disabled = true;
+    return true;
+  }
+  function endOperation() {
+    activeOperationCount = Math.max(0, activeOperationCount - 1);
+    if (activeOperationCount) return;
+    operationButtonIds.forEach(function (id) { var b = $(id); if (b) b.disabled = false; });
+    if (btnSelectVault) btnSelectVault.disabled = false;
+    if (btnReconnect) btnReconnect.disabled = false;
+    enableActionButtons(!!state.rootHandle);
+  }
 
   // ===========================================================================
   // Tiny event hub. 'connected' fires when a vault becomes usable, 'pending'
@@ -99,7 +119,7 @@
   }
   logToggleEl.addEventListener('click', function () {
     var open = logDrawerEl.classList.toggle('open');
-    logToggleEl.textContent = (open ? '▾ Activity log ' : '▸ Activity log ');
+    logToggleEl.textContent = (open ? 'Hide activity log ' : 'Show activity log ');
     var span = document.createElement('span');
     span.id = 'logCount';
     span.textContent = String(logN);
@@ -117,20 +137,37 @@
   var modalConfirm = $('modalConfirm');
   function confirmModal(title, bodyHtml, confirmLabel) {
     return new Promise(function (resolve) {
+      var previousFocus = document.activeElement;
       modalTitle.textContent = title;
       modalBody.innerHTML = bodyHtml;
       modalConfirm.textContent = confirmLabel || 'Confirm';
+      var destructive = /delete|remove permanently|remove originals/i.test(modalConfirm.textContent);
+      modalConfirm.classList.toggle('btn-danger', destructive);
+      modalConfirm.classList.toggle('btn-primary', !destructive);
       modalOverlay.hidden = false;
+      modalCancel.focus();
       function cleanup(result) {
         modalOverlay.hidden = true;
         modalCancel.removeEventListener('click', onCancel);
         modalConfirm.removeEventListener('click', onConfirm);
+        document.removeEventListener('keydown', onKeyDown, true);
+        if (previousFocus && previousFocus.focus) previousFocus.focus();
         resolve(result);
       }
       function onCancel() { cleanup(false); }
       function onConfirm() { cleanup(true); }
+      function onKeyDown(event) {
+        if (event.key === 'Escape') { event.preventDefault(); cleanup(false); return; }
+        if (event.key === 'Tab') {
+          var focusable = [modalCancel, modalConfirm];
+          var first = focusable[0], last = focusable[focusable.length - 1];
+          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+          else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        }
+      }
       modalCancel.addEventListener('click', onCancel);
       modalConfirm.addEventListener('click', onConfirm);
+      document.addEventListener('keydown', onKeyDown, true);
     });
   }
 
@@ -189,13 +226,13 @@
   var workflowSafetyEl = $('workflowSafety');
   var workflowSteps = {
     audit: { number: '1', mode: 'READ-ONLY', title: 'Start with an audit', task: 'Select a vault to see what needs attention.', safety: 'Nothing changes during Audit' },
-    repair: { number: '2', mode: 'REVIEW + APPLY', title: 'Repair only what is understood', task: 'Review deterministic fixes and possible matches before applying them.', safety: 'Notes are backed up before writing' },
+    repair: { number: '2', mode: 'REVIEW + APPLY', title: 'Repair only what is understood', task: 'Review unique matches and choose among same-name files before applying fixes.', safety: 'Notes are backed up before writing' },
     organize: { number: '3', mode: 'COPY + REWRITE', title: 'Give each note a local attachments folder', task: 'Review the plan, then copy images and rewrite links.', safety: 'Originals are optional and verified before removal' },
     cleanup: { number: '4', mode: 'REVIEW + REMOVE', title: 'Clean up what is no longer needed', task: 'Scan first, select deliberately, and delete only confirmed leftovers.', safety: 'Unreadable files block destructive cleanup' }
   };
   function setWorkflowStatus(step, task) {
     var meta = workflowSteps[step] || workflowSteps.audit;
-    if (workflowKickerEl) workflowKickerEl.textContent = 'STEP ' + meta.number + ' · ' + meta.mode;
+    if (workflowKickerEl) workflowKickerEl.textContent = 'STEP ' + meta.number + ' / ' + meta.mode;
     if (workflowTitleEl) workflowTitleEl.textContent = meta.title;
     if (workflowTaskEl) workflowTaskEl.textContent = task || meta.task;
     if (workflowSafetyEl) workflowSafetyEl.textContent = meta.safety;
@@ -214,14 +251,11 @@
   }
 
   btnSelectVault.addEventListener('click', function () {
+    if (activeOperationCount) return;
     if (!supported) return;
     var pickerOpenedAt = Date.now();
     window.showDirectoryPicker({ mode: 'readwrite' }).then(function (handle) {
-      state.rootHandle = handle;
-      setVaultConnected(handle.name);
-      btnReconnect.hidden = true;
-      log('Vault selected: ' + handle.name, 'ok');
-      return idbSet('lastVault', handle);
+      return connectVaultHandle(handle);
     }).catch(function (e) {
       if (!e || e.name !== 'AbortError') {
         log('Could not open folder: ' + e.message, 'err');
@@ -242,6 +276,45 @@
     });
   });
 
+  function connectVaultHandle(handle) {
+    state.rootHandle = handle;
+    setVaultConnected(handle.name);
+    btnReconnect.hidden = true;
+    log('Vault selected: ' + handle.name, 'ok');
+    return idbSet('lastVault', handle).catch(function (e) {
+      log('Vault connected, but the browser could not remember it for next time: ' + e.message, 'warn');
+    });
+  }
+  var appWindow = document.querySelector('.app-window');
+  if (appWindow) {
+    ['dragenter', 'dragover'].forEach(function (name) {
+      appWindow.addEventListener(name, function (event) {
+        if (!state.rootHandle && event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types, 'Files') !== -1) {
+          event.preventDefault(); appWindow.classList.add('vault-drop-ready');
+        }
+      });
+    });
+    ['dragleave', 'dragend'].forEach(function (name) {
+      appWindow.addEventListener(name, function (event) {
+        if (!event.relatedTarget || !appWindow.contains(event.relatedTarget)) appWindow.classList.remove('vault-drop-ready');
+      });
+    });
+    appWindow.addEventListener('drop', function (event) {
+      appWindow.classList.remove('vault-drop-ready');
+      if (state.rootHandle || !event.dataTransfer) return;
+      event.preventDefault();
+      var item = Array.prototype.find.call(event.dataTransfer.items || [], function (entry) { return entry.kind === 'file' && typeof entry.getAsFileSystemHandle === 'function'; });
+      if (!item) { log('To open a vault, choose its folder with the button in the title bar.', 'warn'); return; }
+      item.getAsFileSystemHandle().then(function (handle) {
+        if (!handle || handle.kind !== 'directory') { log('Drop a vault folder, not an individual file.', 'warn'); return; }
+        return handle.requestPermission({ mode: 'readwrite' }).then(function (permission) {
+          if (permission !== 'granted') { log('Folder access was not granted. Choose the vault with the title bar button to try again.', 'warn'); return; }
+          return connectVaultHandle(handle);
+        });
+      }).catch(function (e) { log('Could not open the dropped folder: ' + e.message, 'err'); });
+    });
+  }
+
   if (supported && window.self === window.top) {
     idbGet('lastVault').then(function (handle) {
       if (handle) {
@@ -254,6 +327,7 @@
   }
 
   btnReconnect.addEventListener('click', function () {
+    if (activeOperationCount) return;
     if (!state.pendingHandle) return;
     state.pendingHandle.queryPermission({ mode: 'readwrite' }).then(function (perm) {
       if (perm === 'granted') return 'granted';
@@ -281,12 +355,32 @@
       btn.setAttribute('aria-current', 'step');
       $('panel-' + btn.dataset.step).classList.add('active');
       setWorkflowStatus(btn.dataset.step);
+      var search = $('quickSearch');
+      if (search) search.value = '';
+      filterCurrentResults('');
     });
   });
+  function filterCurrentResults(query) {
+    var panel = document.querySelector('.panel.active');
+    if (!panel) return;
+    var q = String(query || '').trim().toLocaleLowerCase();
+    panel.querySelectorAll('.file-group,.dup-group,tbody tr').forEach(function (item) {
+      item.hidden = !!q && !item.textContent.toLocaleLowerCase().includes(q);
+    });
+  }
+  var quickSearch = $('quickSearch');
+  if (quickSearch) {
+    quickSearch.addEventListener('input', function () { filterCurrentResults(quickSearch.value); });
+    document.addEventListener('keydown', function (event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault(); quickSearch.focus(); quickSearch.select();
+      } else if (event.key === 'Escape' && document.activeElement === quickSearch) {
+        quickSearch.value = ''; filterCurrentResults(''); quickSearch.blur();
+      }
+    });
+  }
   document.querySelectorAll('[data-goto]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var cur = document.querySelector('.step.active');
-      if (cur && btn.dataset.goto !== cur.dataset.step && btn.textContent.indexOf('Next') === 0) cur.classList.add('done');
       document.querySelector('.step[data-step="' + btn.dataset.goto + '"]').click();
       window.scrollTo(0, 0);
     });
@@ -391,6 +485,8 @@
     state.mdFiles = [];
     state.imageIndex = new Map();
     state.pathIndex = new Map();
+    state.exactPathIndex = new Map();
+    state.pathCollisions = new Map();
     state.allDirs = [];
     state.canvasFiles = [];
     var out = { dirs: [], files: [], errors: [] };
@@ -406,10 +502,7 @@
           var ext = getExt(f.name);
           if (IMAGE_EXTENSIONS.indexOf(ext) !== -1) {
             var entry = { path: f.path, name: f.name, handle: f.handle, dirPath: f.parentPath, dirHandle: f.parentHandle };
-            var key = f.name.toLowerCase();
-            if (!state.imageIndex.has(key)) state.imageIndex.set(key, []);
-            state.imageIndex.get(key).push(entry);
-            state.pathIndex.set(f.path.toLowerCase(), entry);
+            registerImageEntry(entry);
           }
         }
       });
@@ -426,7 +519,26 @@
   }
 
   function findImageByExactPath(path) {
-    return state.pathIndex.get(path.toLowerCase()) || null;
+    if (state.exactPathIndex.has(path)) return state.exactPathIndex.get(path);
+    var key = path.toLowerCase();
+    if (state.pathCollisions.has(key)) return null;
+    return state.pathIndex.get(key) || null;
+  }
+
+  function registerImageEntry(entry) {
+    var exact = entry.path;
+    var key = exact.toLowerCase();
+    state.exactPathIndex.set(exact, entry);
+    if (!state.pathIndex.has(key)) state.pathIndex.set(key, entry);
+    else {
+      var first = state.pathIndex.get(key);
+      if (first.path !== exact && !state.pathCollisions.has(key)) state.pathCollisions.set(key, [first, entry]);
+      else if (state.pathCollisions.has(key)) state.pathCollisions.get(key).push(entry);
+    }
+    var nameKey = entry.name.toLowerCase();
+    if (!state.imageIndex.has(nameKey)) state.imageIndex.set(nameKey, []);
+    var entries = state.imageIndex.get(nameKey);
+    if (!entries.some(function (candidate) { return candidate.path === exact; })) entries.push(entry);
   }
 
   function getOrCreateDir(parentHandle, name) {
@@ -468,10 +580,9 @@
     return refs;
   }
 
-  // This is the "look throughout the entire project" step: it always falls
-  // back to a vault-wide search by filename (imageIndex is keyed by every
-  // image filename found anywhere under the vault root), regardless of
-  // where the reference's relative path or wiki-link pointed.
+  // Resolve exact note-relative and vault-relative paths first. A filename
+  // fallback is accepted only when unique; same-name candidates stay
+  // ambiguous until the user chooses one in Repair.
   function resolveRef(ref, mdDirPath) {
     if (ref.isWiki && (ref.inner.indexOf('/') !== -1 || ref.inner.indexOf('\\') !== -1)) {
       var innerPath = ref.inner.replace(/\\/g, '/');
@@ -585,6 +696,10 @@
       if (i >= n) return Promise.resolve();
       var md = state.mdFiles[i];
       return md.handle.getFile().then(function (file) { return file.text(); }).then(function (content) {
+        // Cleanup is intentionally more conservative than Audit: plain
+        // Markdown links, wiki links, frontmatter, and other textual mentions
+        // should keep a file from being called orphaned or deleted.
+        collectImageMentions(content, md.dirPath, referencedNames, referencedPaths, resolvedPaths);
         parseRefs(content).filter(function (r) { return !r.isOnline; }).forEach(function (ref) {
           referencedNames.add(ref.fileName.toLowerCase());
           if (ref.relPath) referencedPaths.add(normalizeRelative(md.dirPath, ref.relPath).toLowerCase());
@@ -630,6 +745,29 @@
     });
   }
 
+  function collectImageMentions(text, dirPath, referencedNames, referencedPaths, resolvedPaths) {
+    var normalized = text.replace(/%20/g, ' ').replace(/\\/g, '/');
+    var re = /[^\n\r"'()\[\]<>|#:,*]{1,300}?\.(?:webp|png|jpe?g|gif|svg|bmp|avif|tiff?|heic|heif|ico)/gi;
+    var match;
+    while ((match = re.exec(normalized))) {
+      var raw = match[0];
+      var starts = [0];
+      for (var k = 0; k < raw.length; k++) if (raw.charAt(k) === ' ') starts.push(k + 1);
+      starts.forEach(function (start) {
+        var candidate = raw.slice(start).trim();
+        if (!candidate) return;
+        var name = candidate.split('/').pop().toLowerCase();
+        referencedNames.add(name);
+        var relative = normalizeRelative(dirPath, candidate).toLowerCase();
+        var rooted = normalizeRelative('', candidate).toLowerCase();
+        referencedPaths.add(relative);
+        referencedPaths.add(rooted);
+        var exact = findImageByExactPath(relative) || findImageByExactPath(rooted);
+        if (exact) resolvedPaths.add(exact.path.toLowerCase());
+      });
+    }
+  }
+
   // ===========================================================================
   // SAFETY GUARDS
   // ===========================================================================
@@ -653,7 +791,13 @@
     if (originalContent.length > 0 && newContent.length < originalContent.length * 0.5) {
       return Promise.reject(new Error('refused: new content is less than half the original size (' + newContent.length + ' vs ' + originalContent.length + ' chars)'));
     }
-    return backupMarkdown(mdRef, originalContent).then(function () {
+    // Refuse to overwrite edits made after the scan snapshot was captured.
+    return mdRef.handle.getFile().then(function (file) { return file.text(); }).then(function (currentContent) {
+      if (currentContent !== originalContent) {
+        throw new Error('refused: note changed since it was scanned; run Audit/Organize again to review the latest content');
+      }
+      return backupMarkdown(mdRef, originalContent);
+    }).then(function () {
       return mdRef.handle.createWritable().then(function (writable) {
         return writable.write(newContent).then(function () { return writable.close(); });
       });
@@ -669,8 +813,16 @@
       dirChain = dirChain.then(function (h) { return getOrCreateDir(h, seg); });
     });
     return dirChain.then(function (dirHandle) {
-      var backupName = mdRef.name + '.' + ts + '.bak';
-      return dirHandle.getFileHandle(backupName, { create: true }).then(function (fh) {
+      function createUniqueBackup(suffix) {
+        var backupName = mdRef.name + '.' + ts + (suffix ? '-' + suffix : '') + '.bak';
+        return dirHandle.getFileHandle(backupName).then(function () {
+          return createUniqueBackup(suffix + 1);
+        }).catch(function (e) {
+          if (!e || e.name !== 'NotFoundError') throw e;
+          return dirHandle.getFileHandle(backupName, { create: true });
+        });
+      }
+      return createUniqueBackup(0).then(function (fh) {
         return fh.createWritable().then(function (writable) {
           return writable.write(content).then(function () { return writable.close(); });
         });
@@ -699,12 +851,19 @@
   // Progress helper
   // ===========================================================================
   function setProgress(prefix, text, pct) {
-    if (workflowTaskEl && text) workflowTaskEl.textContent = text;
     $(prefix + 'ProgressText') && ($(prefix + 'ProgressText').textContent = text);
     var pctEl = $(prefix + 'ProgressPct');
     var fillEl = $(prefix + 'ProgressFill');
     if (pctEl) pctEl.textContent = (pct == null ? '' : Math.round(pct) + '%');
-    if (fillEl) fillEl.style.width = (pct == null ? 0 : pct) + '%';
+    if (fillEl) {
+      fillEl.style.width = (pct == null ? 0 : pct) + '%';
+      var track = fillEl.parentElement;
+      if (track) {
+        if (pct == null) track.removeAttribute('aria-valuenow');
+        else track.setAttribute('aria-valuenow', String(Math.round(pct)));
+        if (text) track.setAttribute('aria-valuetext', text);
+      }
+    }
   }
 
   // ===========================================================================
@@ -717,8 +876,9 @@
     state: state,
     $: $, el: el, escapeHtml: escapeHtml, formatBytes: formatBytes,
     log: log, confirmModal: confirmModal, setProgress: setProgress, setWorkflowStatus: setWorkflowStatus, on: on,
+    beginOperation: beginOperation, endOperation: endOperation,
     getExt: getExt, normalizeRelative: normalizeRelative, relativize: relativize, dirHops: dirHops, isSystemFolder: isSystemFolder,
-    buildIndexes: buildIndexes, findImageByExactPath: findImageByExactPath, getOrCreateDir: getOrCreateDir,
+    buildIndexes: buildIndexes, findImageByExactPath: findImageByExactPath, registerImageEntry: registerImageEntry, getOrCreateDir: getOrCreateDir,
     parseRefs: parseRefs, resolveRef: resolveRef, findFuzzyCandidates: findFuzzyCandidates,
     buildReferenceSets: buildReferenceSets,
     safeWriteMarkdown: safeWriteMarkdown, safeDeleteImageFile: safeDeleteImageFile

@@ -29,8 +29,10 @@
   // AUDIT (read-only)
   // ===========================================================================
   $('btnRunAudit').addEventListener('click', function () {
+    if (!VO.beginOperation()) return;
     var btn = $('btnRunAudit');
     btn.disabled = true;
+    $('welcomeGuide').hidden = true;
     $('auditEmpty').hidden = true;
     $('auditResults').innerHTML = '';
     $('auditBroken').hidden = true;
@@ -114,10 +116,12 @@
     }).then(function () {
       prog.hidden = true;
       btn.disabled = false;
+      VO.endOperation();
     });
   });
 
   $('auditSelect').addEventListener('click', function () { $('btnSelectVault').click(); });
+  $('welcomeSelectVault').addEventListener('click', function () { $('btnSelectVault').click(); });
   // step 1 starts by itself as soon as a vault is connected
   VO.on('connected', function () { $('btnRunAudit').click(); });
 
@@ -185,6 +189,12 @@
   // that are already correct. Fuzzy suggestions are never auto-applied.
   // ===========================================================================
   var repairGroups = []; // {path, dirPath, name, handle, dirHandle, originalContent, fixes:[], suggestions:[]}
+  var repairPreviewUrls = [];
+
+  function clearRepairPreviewUrls() {
+    repairPreviewUrls.forEach(function (url) { URL.revokeObjectURL(url); });
+    repairPreviewUrls = [];
+  }
 
   // What a reference's raw text *should* be, given a deterministic
   // resolution. Returns null when already correct (minimal diffs only).
@@ -206,12 +216,14 @@
   }
 
   $('btnScanRepairs').addEventListener('click', function () {
+    if (!VO.beginOperation()) return;
     var btn = $('btnScanRepairs');
     btn.disabled = true;
     $('repairEmpty').hidden = true;
     $('repairResults').hidden = true;
     $('repairStats').hidden = true;
     $('repairScanWarning').hidden = true;
+    clearRepairPreviewUrls();
     var prog = $('repairProgress');
     prog.hidden = false;
     setProgress('repair', 'Building indexes…', 0);
@@ -282,10 +294,12 @@
     }).then(function () {
       prog.hidden = true;
       btn.disabled = false;
+      VO.endOperation();
     });
   });
 
   function renderRepairs(totals) {
+    clearRepairPreviewUrls();
     $('repairStatFiles').textContent = totals.filesScanned;
     $('repairStatFixable').textContent = totals.fixable;
     $('repairStatSuggestions').textContent = totals.suggestions;
@@ -326,7 +340,8 @@
       grp.suggestions.forEach(function (sg, si) {
         var row = el('div', 'repair-row');
         var candHtml = sg.candidates.map(function (c, ci) {
-          return '<label class="rcandidate"><input type="radio" name="sugg-' + gi + '-' + si + '" class="sugg-radio" data-g="' + gi + '" data-s="' + si + '" data-c="' + ci + '"> ' +
+          return '<label class="rcandidate"><input type="radio" name="sugg-' + gi + '-' + si + '" class="sugg-radio" data-g="' + gi + '" data-s="' + si + '" data-c="' + ci + '">' +
+            '<img class="repair-thumb" loading="lazy" alt="" aria-hidden="true">' +
             escapeHtml(c.entry.path) + ' <span style="opacity:.7">' + (sg.exactAmbiguity ? '(same filename)' : '(similarity: ' + c.distance + ' edit' + (c.distance === 1 ? '' : 's') + ')') + '</span></label>';
         }).join('');
         row.innerHTML =
@@ -334,6 +349,15 @@
           '<div class="rtext"><span class="badge badge-suggest">' + (sg.exactAmbiguity ? 'Choose the exact file' : 'Possible match') + '</span> <span class="rfrom">' + escapeHtml(sg.ref.raw) + '</span>' +
           '<div class="rcandidates">' + candHtml + '</div>' +
           '<div class="rnote">Not applied automatically - tick the box and confirm the right candidate, then apply.</div></div>';
+        Array.prototype.forEach.call(row.querySelectorAll('.rcandidate'), function (label, ci) {
+          var img = label.querySelector('.repair-thumb');
+          sg.candidates[ci].entry.handle.getFile().then(function (file) {
+            if (!img.isConnected) return;
+            var url = URL.createObjectURL(file);
+            repairPreviewUrls.push(url);
+            img.src = url;
+          }).catch(function () { if (img.isConnected) img.hidden = true; });
+        });
         rows.appendChild(row);
       });
 
@@ -388,6 +412,7 @@
       'Apply fixes'
     ).then(function (ok) {
       if (!ok) return;
+      if (!VO.beginOperation()) return;
       var btn = $('btnApplyRepairs');
       btn.disabled = true;
       var applied = 0, errors = 0;
@@ -414,6 +439,7 @@
         log('Repair apply complete - ' + applied + ' note(s) updated' + (errors ? ', ' + errors + ' refused/error(s)' : ''), errors ? 'warn' : 'ok');
         VO.setWorkflowStatus('repair', errors ? 'Repair finished with warnings. Check the activity log before continuing.' : 'Repair complete. Continue to Organize when the links look right.');
         btn.disabled = false;
+        VO.endOperation();
         $('btnScanRepairs').click(); // rescan so the panel reflects the new state
       });
     });
@@ -425,6 +451,7 @@
   var orphanRows = []; // {entry, isLastCopy, otherCopies}
 
   $('btnScanOrphans').addEventListener('click', function () {
+    if (!VO.beginOperation()) return;
     var btn = $('btnScanOrphans');
     btn.disabled = true;
     $('orphansEmpty').hidden = true;
@@ -459,6 +486,7 @@
     }).then(function () {
       $('orphansProgress').hidden = true;
       btn.disabled = false;
+      VO.endOperation();
     });
   });
 
@@ -483,9 +511,9 @@
         if (row.size) totalSize += row.size;
         var tr = document.createElement('tr');
         var copiesLabel = row.isLastCopy
-          ? '<span class="pill-last">LAST COPY</span>'
-          : '<span class="pill-copies">' + (row.otherCopies.length + 1) + ' copies</span>';
-        var others = row.otherCopies.map(function (o) { return '<span class="other">other copy: ' + escapeHtml(o.path) + '</span>'; }).join('');
+          ? '<span class="pill-last">ONLY FILE WITH THIS NAME</span>'
+          : '<span class="pill-copies">' + (row.otherCopies.length + 1) + ' files share this name</span>';
+        var others = row.otherCopies.map(function (o) { return '<span class="other">same-name file: ' + escapeHtml(o.path) + '</span>'; }).join('');
         tr.innerHTML =
           '<td><input type="checkbox" class="orphan-check" data-idx="' + idx + '"></td>' +
           '<td class="path">' + escapeHtml(row.entry.path) + others + '</td>' +
@@ -519,6 +547,7 @@
       'Delete permanently'
     ).then(function (ok) {
       if (!ok) return;
+      if (!VO.beginOperation()) return;
       return VO.buildIndexes().then(function () {
         if (VO.state.indexWarnings.length) throw new Error('one or more vault folders could not be scanned');
         return VO.buildReferenceSets();
@@ -550,7 +579,7 @@
           orphanRows = orphanRows.filter(function (r) { return !toDelete.some(function (item) { return item.deleted && item.row === r; }); });
           renderOrphans();
         });
-      }).catch(function (e) { log('Skipped deletion: ' + e.message, 'warn'); });
+      }).catch(function (e) { log('Skipped deletion: ' + e.message, 'warn'); }).then(function () { VO.endOperation(); });
     });
   });
 
@@ -568,6 +597,7 @@
   }
 
   $('btnScanDuplicates').addEventListener('click', function () {
+    if (!VO.beginOperation()) return;
     var btn = $('btnScanDuplicates');
     btn.disabled = true;
     $('duplicatesEmpty').hidden = true;
@@ -622,6 +652,7 @@
     }).then(function () {
       prog.hidden = true;
       btn.disabled = false;
+      VO.endOperation();
     });
   });
 
@@ -673,6 +704,7 @@
       'Delete permanently'
     ).then(function (ok) {
       if (!ok) return;
+      if (!VO.beginOperation()) return;
       return VO.buildIndexes().then(function () {
         if (VO.state.indexWarnings.length) throw new Error('one or more vault folders could not be scanned');
         return VO.buildReferenceSets();
@@ -721,7 +753,7 @@
           renderDuplicates();
           });
         });
-      }).catch(function (e) { log('Skipped deletion: ' + e.message, 'warn'); });
+      }).catch(function (e) { log('Skipped deletion: ' + e.message, 'warn'); }).then(function () { VO.endOperation(); });
     });
   });
 
@@ -734,6 +766,7 @@
   var emptyFolderRows = []; // {path, name, handle, parentHandle}
 
   $('btnScanEmptyFolders').addEventListener('click', function () {
+    if (!VO.beginOperation()) return;
     var btn = $('btnScanEmptyFolders');
     btn.disabled = true;
     $('emptyFoldersEmpty').hidden = true;
@@ -785,6 +818,7 @@
     }).then(function () {
       $('emptyFoldersProgress').hidden = true;
       btn.disabled = false;
+      VO.endOperation();
     });
   });
 
@@ -836,6 +870,7 @@
       'Delete permanently'
     ).then(function (ok) {
       if (!ok) return;
+      if (!VO.beginOperation()) return;
       var chain = Promise.resolve();
       var removedPaths = new Set();
       selected.forEach(function (d) {
@@ -854,6 +889,7 @@
       chain.then(function () {
         emptyFolderRows = emptyFolderRows.filter(function (d) { return !removedPaths.has(d.path); });
         renderEmptyFolders();
+        VO.endOperation();
       });
     });
   });
